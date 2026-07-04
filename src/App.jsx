@@ -8,6 +8,7 @@ import {
   excerpt,
   slug,
 } from './lib/markdown.js';
+import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
 
 const THEMES = {
   sepia: { '--bg': '#f4ecd8', '--surface': '#faf4e3', '--fg': '#41372a', '--fg-soft': '#8c7a5f', '--border': '#e4d8bd', '--accent': '#a07d4f' },
@@ -17,6 +18,8 @@ const THEMES = {
 const THEME_ORDER = ['sepia', 'light', 'dark'];
 const GLYPH = { sepia: '◐', light: '☀', dark: '☾' };
 const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+const popBtn = { border: 'none', background: 'transparent', color: 'var(--bg)', cursor: 'pointer', fontSize: 13.5, fontWeight: 500, padding: '7px 12px', borderRadius: 7, whiteSpace: 'nowrap' };
+const popDiv = { width: 1, height: 18, background: 'color-mix(in srgb, var(--bg) 30%, transparent)' };
 
 function load(k, fb) {
   try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; }
@@ -59,6 +62,9 @@ export default function App() {
   const [activeFolder, setActiveFolder] = useState(null); // collection id, or null for "All"
   const [collModal, setCollModal] = useState(null); // { postId } while managing collections
   const [newCollName, setNewCollName] = useState('');
+  const [highlights, setHighlights] = useState(() => load('mdreader.highlights', {}) || {});
+  const [popover, setPopover] = useState(null); // { type:'select'|'hl', rect, text, off?, hlId? }
+  const [speaking, setSpeaking] = useState(false);
 
   const articleRef = useRef(null);
   const scrollRef = useRef(null);
@@ -66,6 +72,9 @@ export default function App() {
   const headingsRef = useRef([]);
   const progressRef = useRef(progress);
   useEffect(() => { progressRef.current = progress; }, [progress]);
+  const highlightsRef = useRef(highlights);
+  useEffect(() => { highlightsRef.current = highlights; }, [highlights]);
+  const voiceRef = useRef({ chunks: [], idx: 0, on: false });
 
   const allPosts = useMemo(() => [...blogPosts, ...userPosts], [blogPosts, userPosts]);
   const findPost = (id) => allPosts.find((p) => p.id === id) || null;
@@ -115,6 +124,7 @@ export default function App() {
     const t = setInterval(() => setNow(new Date()), 20000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => () => { if (window.speechSynthesis) window.speechSynthesis.cancel(); }, []);
   // Keep the mobile status-bar colour in sync with the theme.
   useEffect(() => {
     let m = document.querySelector('meta[name="theme-color"]');
@@ -131,6 +141,7 @@ export default function App() {
   useEffect(() => { save('mdreader.prefs', { theme, fontSize, lineWidth, tocDocked }); }, [theme, fontSize, lineWidth, tocDocked]);
   useEffect(() => { save('mdreader.posts', userPosts); }, [userPosts]);
   useEffect(() => { save('mdreader.collections', collections); }, [collections]);
+  useEffect(() => { save('mdreader.highlights', highlights); }, [highlights]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
 
   // ---- reader: fetch (if needed) + progressively render + restore scroll ----
@@ -174,9 +185,11 @@ export default function App() {
       if (max > 0) sc.scrollTop = savedPct * max; // keep near saved position as content streams in
     };
 
+    const applyHl = () => { const hs = highlightsRef.current[post.id] || []; if (hs.length) applyHighlights(el, hs); };
     setActiveId(null);
-    progressiveRender(el, content, { onBatch: () => { syncToc(); anchor(); }, signal: ctrl.signal }).then((r) => {
+    progressiveRender(el, content, { onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
       if (r.aborted) return;
+      applyHl();
       if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
       if (headingsRef.current[0]) setActiveId((a) => a || headingsRef.current[0].id);
     });
@@ -190,6 +203,7 @@ export default function App() {
 
   const onScroll = (e) => {
     const sc = e.currentTarget;
+    if (popover) setPopover(null); // its anchor rect goes stale as content moves
     const max = sc.scrollHeight - sc.clientHeight;
     const pct = max > 0 ? Math.min(1, sc.scrollTop / max) : 0;
     let active = activeId;
@@ -203,9 +217,16 @@ export default function App() {
   };
 
   // ---- nav ----
-  const openPost = (id) => { setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false); };
+  const openPost = (id) => { stopVoice(); setPopover(null); setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false); };
 
   const onReaderTap = (e) => {
+    // Tapping an existing highlight → actions (remove / copy / look up).
+    const hlEl = e.target.closest('mark.user-hl');
+    if (hlEl) {
+      e.preventDefault();
+      setPopover({ type: 'hl', rect: hlEl.getBoundingClientRect(), text: hlEl.textContent, hlId: hlEl.getAttribute('data-hl') });
+      return;
+    }
     // [[wikilink]] → open a library item whose title matches, if any.
     const wl = e.target.closest('a.wikilink');
     if (wl) {
@@ -234,7 +255,86 @@ export default function App() {
     if (isWide) setTocDocked((d) => !d);
     else { setShowToc((s) => !s); setShowSettings(false); }
   };
-  const openLibrary = () => { save('mdreader.progress', progressRef.current); setView('library'); setShowToc(false); setShowSettings(false); };
+
+  // ---- highlighting (Apple Books / Kindle style) ----
+  // On selection, show a toolbar; highlighting is the primary action, but Copy
+  // and Look up stay available so a plain selection isn't forced into a highlight.
+  const onSelectionEnd = () => {
+    const art = articleRef.current;
+    const sel = window.getSelection();
+    if (!art || !sel || sel.isCollapsed || !sel.rangeCount) { setPopover((p) => (p && p.type === 'select' ? null : p)); return; }
+    const range = sel.getRangeAt(0);
+    if (!art.contains(range.commonAncestorContainer)) return;
+    const text = range.toString().trim();
+    if (!text) return;
+    const rect = range.getBoundingClientRect();
+    setPopover({ type: 'select', rect, text, off: rangeOffsets(art, range) });
+  };
+  const addHighlight = () => {
+    const art = articleRef.current;
+    if (!popover || !popover.off || !art) { setPopover(null); return; }
+    const id = 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const h = { id, start: popover.off.start, end: popover.off.end, text: popover.text };
+    setHighlights((prev) => ({ ...prev, [currentId]: [...(prev[currentId] || []), h] }));
+    applyHighlights(art, [h]);
+    const sel = window.getSelection(); if (sel) sel.removeAllRanges();
+    setPopover(null);
+  };
+  const removeHighlight = (id) => {
+    const art = articleRef.current;
+    setHighlights((prev) => {
+      const list = (prev[currentId] || []).filter((h) => h.id !== id);
+      const n = { ...prev };
+      if (list.length) n[currentId] = list; else delete n[currentId];
+      return n;
+    });
+    if (art) unwrapHighlight(art, id);
+    setPopover(null);
+  };
+  const copyText = (t) => { if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); setPopover(null); };
+  const lookUp = (t) => { window.open('https://www.google.com/search?q=' + encodeURIComponent('define ' + t), '_blank', 'noopener'); setPopover(null); };
+
+  // ---- voice / read-aloud ----
+  const stopVoice = () => {
+    voiceRef.current.on = false;
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    const art = articleRef.current;
+    if (art) art.querySelectorAll('.speaking').forEach((e) => e.classList.remove('speaking'));
+    setSpeaking(false);
+  };
+  const speakFrom = (i) => {
+    const v = voiceRef.current;
+    const sc = scrollRef.current;
+    if (!v.on || i >= v.chunks.length) { stopVoice(); return; }
+    v.idx = i;
+    const { el, text } = v.chunks[i];
+    const art = articleRef.current;
+    if (art) art.querySelectorAll('.speaking').forEach((e) => e.classList.remove('speaking'));
+    el.classList.add('speaking');
+    if (sc) sc.scrollTo({ top: Math.max(0, el.offsetTop - sc.clientHeight * 0.32), behavior: 'smooth' });
+    const u = new SpeechSynthesisUtterance(text);
+    u.onend = () => { if (voiceRef.current.on) speakFrom(i + 1); };
+    u.onerror = () => { if (voiceRef.current.on) speakFrom(i + 1); };
+    window.speechSynthesis.speak(u);
+  };
+  const startVoice = () => {
+    const art = articleRef.current, sc = scrollRef.current;
+    if (!art || !window.speechSynthesis) return;
+    const blocks = Array.from(art.querySelectorAll('p, li, h1, h2, h3, blockquote, td'))
+      .filter((el) => el.textContent.trim() && !el.closest('.markdown-alert-title'));
+    const chunks = blocks.map((el) => ({ el, text: el.textContent.trim() }));
+    if (!chunks.length) return;
+    // Resume from what's on screen: first block at/below the current scroll top.
+    const top = (sc ? sc.scrollTop : 0) + 8;
+    let startIdx = chunks.findIndex((c) => c.el.offsetTop >= top);
+    if (startIdx < 0) startIdx = 0;
+    voiceRef.current = { chunks, idx: startIdx, on: true };
+    setSpeaking(true);
+    window.speechSynthesis.cancel();
+    speakFrom(startIdx);
+  };
+  const toggleVoice = () => { if (speaking) stopVoice(); else startVoice(); };
+  const openLibrary = () => { stopVoice(); setPopover(null); save('mdreader.progress', progressRef.current); setView('library'); setShowToc(false); setShowSettings(false); };
   const cycleTheme = () => setTheme((t) => THEME_ORDER[(THEME_ORDER.indexOf(t) + 1) % THEME_ORDER.length]);
   const incFont = () => setFontSize((f) => Math.min(26, f + 1));
   const decFont = () => setFontSize((f) => Math.max(15, f - 1));
@@ -251,8 +351,10 @@ export default function App() {
   // "Save As…" dialog) where available, else falls back to a download.
   const saveToDisk = async () => {
     if (!cur) return;
-    const content = cur.content != null ? cur.content : blogContent[cur.id];
-    if (content == null) return;
+    const raw = cur.content != null ? cur.content : blogContent[cur.id];
+    if (raw == null) return;
+    const hs = highlights[cur.id] || [];
+    const content = hs.length ? exportWithHighlights(raw, hs) : raw;
     const name = slug(cur.title) + '.md';
     if (window.showSaveFilePicker) {
       try {
@@ -491,6 +593,7 @@ export default function App() {
               <header style={{ flexShrink: 0, height: 54, display: 'flex', alignItems: 'center', gap: 4, padding: '0 clamp(12px,3vw,20px)', borderBottom: '1px solid var(--border)', position: 'relative', zIndex: 4 }}>
                 <button onClick={openLibrary} title="Library" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 19 }}>←</button>
                 <div style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 13, color: 'var(--fg-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 8px' }}>{cur ? cur.title : ''}</div>
+                <button onClick={toggleVoice} title={speaking ? 'Stop reading aloud' : 'Read aloud'} style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: speaking ? 'var(--bg)' : 'transparent', color: speaking ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontSize: 15 }}>{speaking ? '◼' : '▶'}</button>
                 <button onClick={saveToDisk} title="Save .md to disk" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
                 <button onClick={toggleFullscreen} title={isFs ? 'Exit fullscreen' : 'Fullscreen'} style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 16 }}>{isFs ? '⤡' : '⤢'}</button>
                 <button onClick={() => { setShowSettings((s) => !s); setShowToc(false); }} title="Display" style={{ width: 40, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'Newsreader,Georgia,serif', fontSize: 19, fontWeight: 500 }}>Aa</button>
@@ -518,7 +621,7 @@ export default function App() {
                 </aside>
               )}
 
-              <div className="mdr-scroll" ref={scrollRef} onScroll={onScroll} onClick={onReaderTap} style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
+              <div className="mdr-scroll" ref={scrollRef} onScroll={onScroll} onClick={onReaderTap} onMouseUp={onSelectionEnd} onTouchEnd={onSelectionEnd} style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
                 <div style={{ maxWidth: 'var(--reader-w,66ch)', margin: '0 auto', padding: 'clamp(40px,7vw,88px) clamp(22px,6vw,32px) 40vh' }}>
                   <div style={{ fontSize: 12, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600, marginBottom: 18 }}>{cur ? sourceLabel(cur) : ''}</div>
                   <div ref={articleRef} data-article="" />
@@ -571,6 +674,32 @@ export default function App() {
                     </div>
                   ) : (
                     <div style={{ fontSize: 14, color: 'var(--fg-soft)' }}>No sections in this piece.</div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* selection / highlight toolbar */}
+            {popover && (
+              <>
+                <div onClick={() => setPopover(null)} onWheel={() => setPopover(null)} style={{ position: 'fixed', inset: 0, zIndex: 30 }} />
+                <div style={{ position: 'fixed', zIndex: 31, left: Math.max(10, Math.min((popover.rect.left + popover.rect.right) / 2, (typeof window !== 'undefined' ? window.innerWidth : 400) - 10)), top: popover.rect.top - 8, transform: 'translate(-50%,-100%)', display: 'flex', alignItems: 'center', gap: 2, background: 'var(--fg)', color: 'var(--bg)', borderRadius: 10, padding: 4, boxShadow: '0 8px 28px rgba(0,0,0,.28)', whiteSpace: 'nowrap' }}>
+                  {popover.type === 'select' ? (
+                    <>
+                      <button onClick={addHighlight} style={popBtn}>Highlight</button>
+                      <span style={popDiv} />
+                      <button onClick={() => copyText(popover.text)} style={popBtn}>Copy</button>
+                      <span style={popDiv} />
+                      <button onClick={() => lookUp(popover.text)} style={popBtn}>Look up</button>
+                    </>
+                  ) : (
+                    <>
+                      <button onClick={() => removeHighlight(popover.hlId)} style={popBtn}>Remove</button>
+                      <span style={popDiv} />
+                      <button onClick={() => copyText(popover.text)} style={popBtn}>Copy</button>
+                      <span style={popDiv} />
+                      <button onClick={() => lookUp(popover.text)} style={popBtn}>Look up</button>
+                    </>
                   )}
                 </div>
               </>

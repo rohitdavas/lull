@@ -37,6 +37,8 @@ body {
 
 /* ---- extended / Obsidian markdown ---- */
 [data-article] mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; padding: 0 .12em; border-radius: 3px; }
+[data-article] mark.user-hl { cursor: pointer; background: color-mix(in srgb, var(--accent) 34%, transparent); }
+[data-article] .speaking { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 4px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); transition: background .2s ease; }
 [data-article] a.wikilink { text-decoration-style: dashed; cursor: pointer; }
 [data-article] input[type=checkbox] { accent-color: var(--accent); margin-right: .5em; }
 [data-article] li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.1em; }

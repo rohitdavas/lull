@@ -17,6 +17,8 @@ Two sources:
 - **Table of contents** docked as a sidebar on desktop by default (collapsible, remembered); a drawer on phones.
 - **Progress + resume.** Your scroll position per piece is restored on reopen; the bottom bar shows the time of day next to time-left.
 - **Lazy rendering.** The document is parsed once, then its DOM nodes stream in — the first screenful appears immediately so reading starts before the whole thing is on screen.
+- **Highlighting.** Select text to get a toolbar — **Highlight** is the primary action (Apple Books / Kindle style), with **Copy** and **Look up** alongside so a plain selection isn't forced into a highlight. Tap an existing highlight for Remove / Copy / Look up. Highlights are one theme color, stored locally, and baked into the file as `==…==` when you Save — reopen the download and they're still there.
+- **Read aloud.** A voice button reads the piece with the Web Speech API, starting from the block on screen (so it resumes where you're reading), highlighting and scrolling to the current block as it goes.
 
 ## Working with files
 
