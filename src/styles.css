@@ -35,6 +35,20 @@ body {
 [data-article] table { border-collapse: collapse; width: 100%; margin: 0 0 1.3em; font-size: .9em; }
 [data-article] th, [data-article] td { border: 1px solid var(--border); padding: .5em .7em; text-align: left; }
 
+/* ---- extended / Obsidian markdown ---- */
+[data-article] mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; padding: 0 .12em; border-radius: 3px; }
+[data-article] a.wikilink { text-decoration-style: dashed; cursor: pointer; }
+[data-article] input[type=checkbox] { accent-color: var(--accent); margin-right: .5em; }
+[data-article] li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.1em; }
+[data-article] .markdown-alert { border-left: 3px solid var(--accent); background: var(--surface); border-radius: 8px; padding: .7em 1.05em; margin: 1.35em 0; }
+[data-article] .markdown-alert-title { font-weight: 600; display: flex; align-items: center; gap: .45em; margin-bottom: .35em; text-transform: capitalize; letter-spacing: .01em; color: var(--accent); }
+[data-article] .markdown-alert-icon { display: inline-flex; width: 1.15em; justify-content: center; }
+[data-article] .markdown-alert > :last-child { margin-bottom: 0; }
+[data-article] .markdown-alert svg { fill: currentColor; }
+[data-article] .footnotes { margin-top: 2.6em; padding-top: 1.2em; border-top: 1px solid var(--border); font-size: .9em; color: var(--fg-soft); }
+[data-article] .footnotes ol { padding-left: 1.3em; }
+[data-article] a[data-footnote-ref], [data-article] .data-footnote-backref { text-decoration: none; }
+
 input[type=range] { accent-color: var(--accent); }
 
 .mdr-scroll::-webkit-scrollbar { width: 10px; }

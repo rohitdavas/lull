@@ -200,10 +200,27 @@ export default function App() {
   // ---- nav ----
   const openPost = (id) => { setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false); };
 
-  // On phones, a plain tap on the text hides/shows the chrome for full immersion.
   const onReaderTap = (e) => {
-    if (isWide) return;
+    // [[wikilink]] → open a library item whose title matches, if any.
+    const wl = e.target.closest('a.wikilink');
+    if (wl) {
+      e.preventDefault();
+      const target = (wl.getAttribute('data-wikilink') || '').toLowerCase();
+      const match = allPosts.find((p) => (p.title || '').toLowerCase() === target);
+      if (match) openPost(match.id);
+      return;
+    }
+    // In-article anchor (e.g. footnote refs/backrefs) → smooth-scroll within the reader.
+    const anchor = e.target.closest('a[href^="#"]');
+    if (anchor && articleRef.current) {
+      const id = decodeURIComponent(anchor.getAttribute('href').slice(1));
+      const el = id && articleRef.current.querySelector('#' + (window.CSS && CSS.escape ? CSS.escape(id) : id));
+      if (el) { e.preventDefault(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      return;
+    }
     if (e.target.closest('a, button')) return;
+    // On phones, a plain tap on the text hides/shows the chrome for full immersion.
+    if (isWide) return;
     if (window.getSelection && String(window.getSelection())) return; // don't toggle mid-selection
     setImmersive((v) => !v);
     setShowSettings(false);
