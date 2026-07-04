@@ -101,6 +101,9 @@ export function stripMd(md) {
     .replace(/^---[\s\S]*?---/, '')
     .replace(/```[\s\S]*?```/g, '')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\[![\w-]+\][+-]?/g, '')                             // callout markers
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => b || a) // wikilinks
+    .replace(/==/g, '')                                           // highlight marks
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[#>*_`~-]/g, '')

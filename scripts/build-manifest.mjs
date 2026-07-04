@@ -29,6 +29,9 @@ function stripMd(md) {
   return md
     .replace(/```[\s\S]*?```/g, '')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\[![\w-]+\][+-]?/g, '')
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => b || a)
+    .replace(/==/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[#>*_`~]/g, '')

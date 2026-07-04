@@ -55,6 +55,10 @@ export default function App() {
   const [immersive, setImmersive] = useState(false); // chrome hidden (tap to toggle on phones)
   const [isFs, setIsFs] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const [collections, setCollections] = useState(() => { const c = load('mdreader.collections', []); return Array.isArray(c) ? c : []; });
+  const [activeFolder, setActiveFolder] = useState(null); // collection id, or null for "All"
+  const [collModal, setCollModal] = useState(null); // { postId } while managing collections
+  const [newCollName, setNewCollName] = useState('');
 
   const articleRef = useRef(null);
   const scrollRef = useRef(null);
@@ -126,6 +130,7 @@ export default function App() {
   // ---- persistence ----
   useEffect(() => { save('mdreader.prefs', { theme, fontSize, lineWidth, tocDocked }); }, [theme, fontSize, lineWidth, tocDocked]);
   useEffect(() => { save('mdreader.posts', userPosts); }, [userPosts]);
+  useEffect(() => { save('mdreader.collections', collections); }, [collections]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
 
   // ---- reader: fetch (if needed) + progressively render + restore scroll ----
@@ -322,6 +327,25 @@ export default function App() {
   const delPost = (id) => {
     setUserPosts((prev) => prev.filter((p) => p.id !== id));
     setProgress((prev) => { const n = { ...prev }; delete n[id]; return n; });
+    setCollections((prev) => prev.map((f) => ({ ...f, items: f.items.filter((x) => x !== id) })));
+  };
+
+  // ---- collections (Kindle-style folders) ----
+  const createCollection = (name, addPostId) => {
+    const n = (name || '').trim();
+    if (!n) return;
+    const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    setCollections((prev) => [...prev, { id, name: n, items: addPostId ? [addPostId] : [] }]);
+    setNewCollName('');
+  };
+  const toggleMembership = (postId, folderId) => {
+    setCollections((prev) => prev.map((f) => (f.id === folderId
+      ? { ...f, items: f.items.includes(postId) ? f.items.filter((x) => x !== postId) : [...f.items, postId] }
+      : f)));
+  };
+  const deleteCollection = (id) => {
+    setCollections((prev) => prev.filter((f) => f.id !== id));
+    setActiveFolder((a) => (a === id ? null : a));
   };
 
   // ---- derived ----
@@ -344,6 +368,10 @@ export default function App() {
       else meta = rt + ' min read';
       return { id: p.id, title: p.title, excerpt: postExcerpt(p), sourceLabel: sourceLabel(p), meta, pctStr: Math.round(pct * 100) + '%', done, isUser: p.source === 'user' };
     });
+
+  const activeColl = activeFolder ? collections.find((f) => f.id === activeFolder) : null;
+  const visibleCards = activeColl ? cards.filter((c) => activeColl.items.includes(c.id)) : cards;
+  const collectionsOf = (postId) => collections.filter((f) => f.items.includes(postId)).length;
 
   const rt = cur ? postReadTime(cur) : 0;
   let minLeftLabel = '';
@@ -389,6 +417,16 @@ export default function App() {
                 </div>
               </header>
 
+              {cards.length > 0 && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 22 }}>
+                  <button onClick={() => setActiveFolder(null)} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, fontWeight: 500, border: `1px solid ${activeFolder === null ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === null ? 'var(--accent)' : 'var(--surface)', color: activeFolder === null ? 'var(--surface)' : 'var(--fg)' }}>All Reading</button>
+                  {collections.map((f) => (
+                    <button key={f.id} onClick={() => setActiveFolder((a) => (a === f.id ? null : f.id))} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, border: `1px solid ${activeFolder === f.id ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === f.id ? 'var(--accent)' : 'var(--surface)', color: activeFolder === f.id ? 'var(--surface)' : 'var(--fg)' }}>📁 {f.name}<span style={{ opacity: .65, fontSize: 12 }}>{f.items.length}</span></button>
+                  ))}
+                  <button onClick={() => { setNewCollName(''); setCollModal({ postId: null }); }} title="New collection" style={{ height: 34, width: 34, borderRadius: 999, cursor: 'pointer', fontSize: 18, lineHeight: 1, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--fg-soft)' }}>＋</button>
+                </div>
+              )}
+
               {userPosts.length > 0 && !dataLossDismissed && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', marginBottom: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12 }}>
                   <div style={{ flex: 1, minWidth: 200, fontSize: 13, lineHeight: 1.5, color: 'var(--fg-soft)' }}>
@@ -398,25 +436,33 @@ export default function App() {
                 </div>
               )}
 
-              {cards.length > 0 && (
+              {visibleCards.length > 0 && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,260px),1fr))', gap: 'clamp(14px,2.5vw,20px)' }}>
-                  {cards.map((c) => (
+                  {visibleCards.map((c) => (
                     <div key={c.id} style={{ position: 'relative', border: '1px solid var(--border)', background: 'var(--surface)', borderRadius: 14, overflow: 'hidden' }}>
                       <div onClick={() => openPost(c.id)} style={{ cursor: 'pointer', padding: '24px 24px 20px', minHeight: 190, display: 'flex', flexDirection: 'column' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                           <span style={{ fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600 }}>{c.sourceLabel}</span>
                           {c.done && <span style={{ fontSize: 11, color: 'var(--fg-soft)' }}>· Finished</span>}
                         </div>
-                        <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 22, lineHeight: 1.22, letterSpacing: '-.01em', margin: '0 0 10px' }}>{c.title}</h2>
+                        <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 22, lineHeight: 1.22, letterSpacing: '-.01em', margin: '0 0 10px', paddingRight: 40 }}>{c.title}</h2>
                         <p style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 15, lineHeight: 1.55, color: 'var(--fg-soft)', margin: '0 0 16px', flex: 1, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{c.excerpt}</p>
                         <div style={{ fontSize: 13, color: 'var(--fg-soft)' }}>{c.meta}</div>
                       </div>
                       <div style={{ height: 3, background: 'var(--border)' }}><div style={{ height: '100%', width: c.pctStr, background: 'var(--accent)', transition: 'width .3s ease' }} /></div>
+                      <button onClick={(e) => { e.stopPropagation(); setNewCollName(''); setCollModal({ postId: c.id }); }} title="Add to collection" style={{ position: 'absolute', top: 14, right: c.isUser ? 46 : 14, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: collectionsOf(c.id) ? 'var(--accent)' : 'var(--fg-soft)', cursor: 'pointer', fontSize: 13, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📁</button>
                       {c.isUser && (
-                        <button onClick={() => delPost(c.id)} title="Remove" style={{ position: 'absolute', top: 14, right: 14, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 14, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+                        <button onClick={(e) => { e.stopPropagation(); delPost(c.id); }} title="Remove" style={{ position: 'absolute', top: 14, right: 14, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 14, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
                       )}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {cards.length > 0 && visibleCards.length === 0 && (
+                <div style={{ textAlign: 'center', padding: '64px 20px', color: 'var(--fg-soft)' }}>
+                  <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 22, color: 'var(--fg)', marginBottom: 8 }}>This collection is empty.</div>
+                  <div style={{ fontSize: 14 }}>Open a piece and use its 📁 button to add it here.</div>
                 </div>
               )}
 
@@ -580,6 +626,43 @@ export default function App() {
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 22 }}>
                 <button onClick={() => setShowPrivacy(false)} style={{ height: 42, padding: '0 22px', borderRadius: 999, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Got it</button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ============ COLLECTIONS MODAL ============ */}
+        {collModal && (
+          <div onClick={() => setCollModal(null)} style={{ position: 'absolute', inset: 0, zIndex: 50, background: 'rgba(0,0,0,.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div onClick={(e) => e.stopPropagation()} className="mdr-scroll" style={{ width: '100%', maxWidth: 460, maxHeight: '86vh', overflowY: 'auto', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: 26, boxShadow: '0 20px 60px rgba(0,0,0,.25)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 21, margin: 0 }}>{collModal.postId ? 'Add to a collection' : 'Collections'}</h2>
+                <button onClick={() => setCollModal(null)} style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 20 }}>×</button>
+              </div>
+              <form onSubmit={(e) => { e.preventDefault(); createCollection(newCollName, collModal.postId); }} style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+                <input value={newCollName} onChange={(e) => setNewCollName(e.target.value)} placeholder="New collection name" style={{ flex: 1, height: 42, padding: '0 14px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg)', color: 'var(--fg)', fontSize: 14, fontFamily: 'inherit' }} />
+                <button type="submit" style={{ height: 42, padding: '0 18px', borderRadius: 10, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Create</button>
+              </form>
+              {collections.length === 0 ? (
+                <div style={{ fontSize: 14, color: 'var(--fg-soft)', padding: '8px 2px' }}>No collections yet. Create one above to organize your reading.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {collections.map((f) => {
+                    const inIt = collModal.postId && f.items.includes(collModal.postId);
+                    return (
+                      <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 10, border: '1px solid var(--border)', background: inIt ? 'var(--bg)' : 'transparent' }}>
+                        {collModal.postId && (
+                          <button onClick={() => toggleMembership(collModal.postId, f.id)} title={inIt ? 'Remove from collection' : 'Add to collection'} style={{ width: 24, height: 24, flexShrink: 0, borderRadius: 6, cursor: 'pointer', border: `1px solid ${inIt ? 'var(--accent)' : 'var(--border)'}`, background: inIt ? 'var(--accent)' : 'var(--bg)', color: 'var(--surface)', fontSize: 14, lineHeight: 1 }}>{inIt ? '✓' : ''}</button>
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 14, color: 'var(--fg)' }}>📁 {f.name}</div>
+                          <div style={{ fontSize: 12, color: 'var(--fg-soft)' }}>{f.items.length} {f.items.length === 1 ? 'item' : 'items'}</div>
+                        </div>
+                        <button onClick={() => deleteCollection(f.id)} title="Delete collection" style={{ width: 28, height: 28, flexShrink: 0, borderRadius: 7, border: 'none', background: 'transparent', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16 }}>×</button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

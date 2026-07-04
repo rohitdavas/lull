@@ -1,53 +1,63 @@
 # Lull
 
-A quiet markdown reader that picks up where you left off. Sepia by default, tunable text size and line width, per-piece reading progress — all stored locally in the browser.
+A quiet, distraction-free markdown reader that picks up where you left off. Sepia by default, tunable text, per-piece reading progress — all stored locally in the browser.
 
-Built as a single static React app (Vite). No backend and no database — blogs are plain static files fetched at runtime.
+Built as a single static React app (Vite). No backend, no database, no account. **Your files are your own — nothing is uploaded, and you don't need an internet connection to read files you've added.**
 
-## How content works
+## Content
 
 Two sources:
 
-- **Blogs** — markdown files in [`public/blogs/`](public/blogs/), served as static files at `/blogs/*`. A build step scans the folder and writes `public/blogs/manifest.json` (the index the library reads). Each post's markdown is **fetched on demand** when opened, then cached in memory.
-- **Your files** — anything you paste or upload in the app, kept only in your browser's `localStorage`.
+- **Blogs** — markdown files in [`public/blogs/`](public/blogs/), served as static files at `/blogs/*`. A build step writes `public/blogs/manifest.json` (the index the library reads); each post is fetched on demand when opened and cached. Update a post's content on the server without rebuilding; adding a *new* post needs the manifest regenerated (`npm run manifest`).
+- **Your files** — anything you open, drop, paste, or upload. Kept only in your browser's `localStorage`.
 
-Because blogs are fetched at runtime (not bundled), you can update a post's content on the server without rebuilding the app. Adding a *new* post only needs the manifest regenerated (`npm run manifest`) so the library knows it exists.
+## Reading
 
-### Lazy rendering
+- **Distraction-free.** Fullscreen toggle; on phones a tap on the text hides all chrome (tap again to restore). Installable as a PWA (`display: standalone`) so the address bar disappears.
+- **Table of contents** docked as a sidebar on desktop by default (collapsible, remembered); a drawer on phones.
+- **Progress + resume.** Your scroll position per piece is restored on reopen; the bottom bar shows the time of day next to time-left.
+- **Lazy rendering.** The document is parsed once, then its DOM nodes stream in — the first screenful appears immediately so reading starts before the whole thing is on screen.
 
-Opening a post doesn't wait for the whole document to parse. [src/lib/markdown.js](src/lib/markdown.js) splits the markdown into blocks, renders the first screenful synchronously, then streams the rest in during idle time — so you start reading immediately. The table of contents and your saved scroll position fill in as it streams.
+## Working with files
 
-### Titles
+- **Open** any markdown from disk (File System Access API, with a picker fallback).
+- **Drag & drop** a `.md` / `.markdown` / `.txt` anywhere onto the window to read it.
+- **Paste** text to open it; paste a file to read it directly.
+- **Save** the current piece back to disk (a real "Save As…" where supported, else a download).
+- **Collections** — Kindle-style folders. Create collections and add pieces to them (the 📁 button on any card); filter the library by collection.
 
-Resolution order: `title:` in optional YAML frontmatter → first `#` heading → first short line → humanized filename. To control a title explicitly, add frontmatter:
+## Markdown support
 
-```markdown
----
-title: The Myth of Sisyphus — A Reader's Companion
-date: 2026-06-01
----
-```
+Marked + GFM (tables, task lists, strikethrough) plus common Obsidian-flavored extensions:
 
-> Note: blog markdown is treated as trusted, first-party content and rendered as-is (raw HTML passes through). Don't drop untrusted third-party HTML into `public/blogs/`.
+- Callouts — `> [!note]`, `> [!warning]`, etc. (with icons)
+- Footnotes — `[^1]`
+- `==highlight==`
+- `[[wikilinks]]` / `[[target|alias]]` — clicking opens a library item with a matching title
 
-## Develop
+Rendered output is plain semantic HTML under `<html lang>`, so browser and third-party translators work on it directly.
+
+### Titles & frontmatter
+
+Title resolution: `title:` in optional YAML frontmatter → first `#` heading → first short line → humanized filename. Optional frontmatter keys: `title`, `excerpt`, `date`.
+
+> Blog markdown is treated as trusted, first-party content and rendered as-is (raw HTML passes through). Don't put untrusted third-party HTML into `public/blogs/`.
+
+## Privacy
+
+Everything is local. Files you add are not synced and won't follow you to another browser or device; clearing browser data erases them. Use **Save (↓)** to keep a copy on disk.
+
+## Develop / build / deploy
 
 ```bash
 npm install
-npm run dev      # regenerates the manifest, then starts Vite (http://localhost:5173)
-```
-
-## Build & preview
-
-```bash
+npm run dev      # regenerates the manifest, then starts Vite
 npm run build    # regenerates the manifest, outputs static files to dist/
 npm run preview  # serve the production build locally
 ```
 
-## Deploy (Netlify)
-
-[`netlify.toml`](netlify.toml): build command `npm run build`, publish directory `dist`. Connect the repo and deploy. The static `dist/` bundle also hosts fine on GitHub Pages, S3/CloudFront, nginx, etc. (`vite.config.js` uses a relative `base`, so sub-path hosting works.)
+Deploy via [`netlify.toml`](netlify.toml) (build `npm run build`, publish `dist`). The static bundle also hosts on GitHub Pages, S3/CloudFront, nginx, etc. (`vite.config.js` uses a relative `base`).
 
 ## Design reference
 
-The original design prototype lives in [`design/`](design/) (`Reader.dc.html` + `support.js`), kept for reference only — not part of the build.
+The original design prototype lives in [`design/`](design/) (`Reader.dc.html` + `support.js`) — reference only, not part of the build.
