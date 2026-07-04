@@ -63,8 +63,15 @@ export default function App() {
   const [collModal, setCollModal] = useState(null); // { postId } while managing collections
   const [newCollName, setNewCollName] = useState('');
   const [highlights, setHighlights] = useState(() => load('mdreader.highlights', {}) || {});
-  const [popover, setPopover] = useState(null); // { type:'select'|'hl', rect, text, off?, hlId? }
+  const [popover, setPopover] = useState(null); // { type:'select'|'hl'|'lookup', rect, text, off?, hlId? }
   const [speaking, setSpeaking] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const noticeTimer = useRef(null);
+  const isSafari = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent;
+    return /safari/i.test(ua) && !/chrome|crios|chromium|android|edg|fxios|opr|opera|samsung/i.test(ua);
+  }, []);
 
   const articleRef = useRef(null);
   const scrollRef = useRef(null);
@@ -292,7 +299,27 @@ export default function App() {
     setPopover(null);
   };
   const copyText = (t) => { if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); setPopover(null); };
-  const lookUp = (t) => { window.open('https://www.google.com/search?q=' + encodeURIComponent('define ' + t), '_blank', 'noopener'); setPopover(null); };
+  const showNotice = (msg) => {
+    setNotice(msg);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), 3800);
+  };
+  const openLookup = (source, t) => {
+    const term = (t || '').trim();
+    if (!term) { setPopover(null); return; }
+    if (source === 'system') {
+      // macOS/iOS Safari: hand the word to the OS dictionary (Dictionary.app).
+      const a = document.createElement('a');
+      a.href = 'dict://' + encodeURIComponent(term);
+      document.body.appendChild(a); a.click(); a.remove();
+    } else {
+      const url = source === 'mw'
+        ? 'https://www.merriam-webster.com/dictionary/' + encodeURIComponent(term)
+        : 'https://en.wiktionary.org/wiki/' + encodeURIComponent(term);
+      window.open(url, '_blank', 'noopener');
+    }
+    setPopover(null);
+  };
 
   // ---- voice / read-aloud ----
   const stopVoice = () => {
@@ -319,7 +346,11 @@ export default function App() {
   };
   const startVoice = () => {
     const art = articleRef.current, sc = scrollRef.current;
-    if (!art || !window.speechSynthesis) return;
+    if (!art) return;
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      showNotice('Read-aloud isn’t supported in this browser.');
+      return;
+    }
     const blocks = Array.from(art.querySelectorAll('p, li, h1, h2, h3, blockquote, td'))
       .filter((el) => el.textContent.trim() && !el.closest('.markdown-alert-title'));
     const chunks = blocks.map((el) => ({ el, text: el.textContent.trim() }));
@@ -500,6 +531,11 @@ export default function App() {
               <div style={{ fontSize: 14, color: 'var(--fg-soft)' }}>Release a .md, .markdown or .txt file</div>
             </div>
           </div>
+        )}
+
+        {/* ---- transient notice ---- */}
+        {notice && (
+          <div style={{ position: 'fixed', left: '50%', bottom: 28, transform: 'translateX(-50%)', zIndex: 70, background: 'var(--fg)', color: 'var(--bg)', padding: '10px 18px', borderRadius: 999, fontSize: 13.5, boxShadow: '0 8px 28px rgba(0,0,0,.28)', maxWidth: 'calc(100vw - 32px)', textAlign: 'center' }}>{notice}</div>
         )}
 
         {/* ============ LIBRARY ============ */}
@@ -684,13 +720,20 @@ export default function App() {
               <>
                 <div onClick={() => setPopover(null)} onWheel={() => setPopover(null)} style={{ position: 'fixed', inset: 0, zIndex: 30 }} />
                 <div style={{ position: 'fixed', zIndex: 31, left: Math.max(10, Math.min((popover.rect.left + popover.rect.right) / 2, (typeof window !== 'undefined' ? window.innerWidth : 400) - 10)), top: popover.rect.top - 8, transform: 'translate(-50%,-100%)', display: 'flex', alignItems: 'center', gap: 2, background: 'var(--fg)', color: 'var(--bg)', borderRadius: 10, padding: 4, boxShadow: '0 8px 28px rgba(0,0,0,.28)', whiteSpace: 'nowrap' }}>
-                  {popover.type === 'select' ? (
+                  {popover.type === 'lookup' ? (
+                    <>
+                      {isSafari && <><button onClick={() => openLookup('system', popover.text)} style={popBtn}>Look Up</button><span style={popDiv} /></>}
+                      <button onClick={() => openLookup('mw', popover.text)} style={popBtn}>Merriam-Webster</button>
+                      <span style={popDiv} />
+                      <button onClick={() => openLookup('wikt', popover.text)} style={popBtn}>Wiktionary</button>
+                    </>
+                  ) : popover.type === 'select' ? (
                     <>
                       <button onClick={addHighlight} style={popBtn}>Highlight</button>
                       <span style={popDiv} />
                       <button onClick={() => copyText(popover.text)} style={popBtn}>Copy</button>
                       <span style={popDiv} />
-                      <button onClick={() => lookUp(popover.text)} style={popBtn}>Look up</button>
+                      <button onClick={() => setPopover((p) => ({ ...p, type: 'lookup' }))} style={popBtn}>Look up</button>
                     </>
                   ) : (
                     <>
@@ -698,7 +741,7 @@ export default function App() {
                       <span style={popDiv} />
                       <button onClick={() => copyText(popover.text)} style={popBtn}>Copy</button>
                       <span style={popDiv} />
-                      <button onClick={() => lookUp(popover.text)} style={popBtn}>Look up</button>
+                      <button onClick={() => setPopover((p) => ({ ...p, type: 'lookup' }))} style={popBtn}>Look up</button>
                     </>
                   )}
                 </div>
