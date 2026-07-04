@@ -1,0 +1,14 @@
+# Netlify deploy config for Lull (Vite + React static SPA).
+#
+# Blogs are bundled into the app at build time (see src/blogs.js), so there's
+# no server, no database, no runtime fetch — just static files in dist/.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Single-page app: route everything back to index.html.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

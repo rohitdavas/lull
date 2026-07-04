@@ -1,0 +1,41 @@
+html, body { height: 100%; margin: 0; }
+#root { height: 100%; }
+* { box-sizing: border-box; }
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* ---- rendered article typography ---- */
+[data-article] {
+  font-family: Newsreader, Georgia, serif;
+  font-size: var(--reader-fs, 19px);
+  line-height: 1.72;
+  color: var(--fg);
+  letter-spacing: .003em;
+}
+[data-article] > *:first-child { margin-top: 0; }
+[data-article] h1 { font-size: 1.85em; font-weight: 600; line-height: 1.2; letter-spacing: -.012em; margin: 1.6em 0 .5em; }
+[data-article] h2 { font-size: 1.4em; font-weight: 600; line-height: 1.25; letter-spacing: -.008em; margin: 1.7em 0 .5em; }
+[data-article] h3 { font-size: 1.15em; font-weight: 600; margin: 1.5em 0 .4em; }
+[data-article] p { margin: 0 0 1.15em; }
+[data-article] a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+[data-article] strong { font-weight: 600; }
+[data-article] em { font-style: italic; }
+[data-article] ul, [data-article] ol { margin: 0 0 1.15em; padding-left: 1.4em; }
+[data-article] li { margin: .3em 0; }
+[data-article] blockquote { margin: 1.4em 0; padding: .1em 0 .1em 1.1em; border-left: 2px solid var(--accent); color: var(--fg-soft); font-style: italic; }
+[data-article] hr { border: none; border-top: 1px solid var(--border); margin: 2.4em 0; }
+[data-article] code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .86em; background: var(--surface); border: 1px solid var(--border); padding: .1em .35em; border-radius: 4px; }
+[data-article] pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1em 1.15em; overflow-x: auto; margin: 0 0 1.3em; }
+[data-article] pre code { background: none; border: none; padding: 0; font-size: .82em; line-height: 1.55; }
+[data-article] img { max-width: 100%; border-radius: 8px; display: block; margin: 1.4em auto; }
+[data-article] table { border-collapse: collapse; width: 100%; margin: 0 0 1.3em; font-size: .9em; }
+[data-article] th, [data-article] td { border: 1px solid var(--border); padding: .5em .7em; text-align: left; }
+
+input[type=range] { accent-color: var(--accent); }
+
+.mdr-scroll::-webkit-scrollbar { width: 10px; }
+.mdr-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }

@@ -1,0 +1,21 @@
+{
+  "name": "lull",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lull — a quiet markdown reader that picks up where you left off.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "marked": "^12.0.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.4.0"
+  }
+}
