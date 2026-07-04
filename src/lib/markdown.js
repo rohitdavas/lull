@@ -159,10 +159,10 @@ const scheduleIdle =
 // the resulting DOM nodes are inserted in batches: the first screenful appears
 // immediately so reading can begin, and the rest streams in during idle time.
 // `onBatch({ done })` fires after each insert; abort via `signal` (AbortSignal).
-export function progressiveRender(el, md, { firstBatchChars = 1600, batchSize = 8, onBatch, signal } = {}) {
+export function progressiveRender(el, source, { html = false, firstBatchChars = 1600, batchSize = 8, onBatch, signal } = {}) {
   el.innerHTML = '';
   const staging = document.createElement('div');
-  staging.innerHTML = renderMarkdown(md); // full parse — features resolve here
+  staging.innerHTML = html ? source : renderMarkdown(source); // full parse — features resolve here
   const nodes = Array.from(staging.childNodes);
   let i = 0;
 

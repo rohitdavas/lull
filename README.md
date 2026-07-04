@@ -9,7 +9,11 @@ Built as a single static React app (Vite). No backend, no database, no account. 
 Two sources:
 
 - **Blogs** — markdown files in [`public/blogs/`](public/blogs/), served as static files at `/blogs/*`. A build step writes `public/blogs/manifest.json` (the index the library reads); each post is fetched on demand when opened and cached. Update a post's content on the server without rebuilding; adding a *new* post needs the manifest regenerated (`npm run manifest`).
-- **Your files** — anything you open, drop, paste, or upload. Kept only in your browser's `localStorage`.
+- **Your files** — Markdown/text you open, drop, paste, or upload (kept in `localStorage`), and **EPUB books** you open (the `.epub` is stored in IndexedDB; only small metadata sits in `localStorage`).
+
+### EPUB
+
+Open a `.epub` like any other file. Lull unzips it, reads the package (title, author, reading order) and renders the chapters through the same pipeline in **reader mode** — the book's own CSS is dropped so it takes on Lull's typography, theme, text size and line width. Chapter headings feed the table of contents; highlighting and read-aloud work the same as anywhere. **Save** hands back the original `.epub`. (Highlights are stored locally and reappear on reopen; the `==…==` export applies to markdown, not EPUB.)
 
 ## Reading
 

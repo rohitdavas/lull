@@ -9,6 +9,8 @@ import {
   slug,
 } from './lib/markdown.js';
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
+import { parseEpub, parseEpubMeta } from './lib/epub.js';
+import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
 
 const THEMES = {
   sepia: { '--bg': '#f4ecd8', '--surface': '#faf4e3', '--fg': '#41372a', '--fg-soft': '#8c7a5f', '--border': '#e4d8bd', '--accent': '#a07d4f' },
@@ -38,6 +40,7 @@ export default function App() {
   const [blogPosts, setBlogPosts] = useState([]);
   const [blogsLoaded, setBlogsLoaded] = useState(false);
   const [blogContent, setBlogContent] = useState({}); // id -> raw markdown (cache)
+  const [epubCache, setEpubCache] = useState({}); // id -> { html, imageUrls } (session cache)
   const [progress, setProgress] = useState(() => load('mdreader.progress', {}) || {});
   const [theme, setTheme] = useState(prefs0.theme || 'sepia');
   const [fontSize, setFontSize] = useState(prefs0.fontSize || 19);
@@ -104,8 +107,8 @@ export default function App() {
       if (showAdd) return;
       const dt = e.clipboardData;
       if (!dt) return;
-      const file = Array.from(dt.files || []).find(looksLikeText);
-      if (file) { e.preventDefault(); file.text().then((txt) => ingestText(txt, file.name)).catch(() => {}); return; }
+      const file = Array.from(dt.files || []).find((f) => looksLikeEpub(f) || looksLikeText(f));
+      if (file) { e.preventDefault(); ingestFile(file); return; }
       const text = dt.getData('text/plain');
       if (text && text.trim()) { e.preventDefault(); setAddTitle(''); setAddBody(text); setShowAdd(true); }
     };
@@ -158,11 +161,19 @@ export default function App() {
     const post = findPost(currentId);
     if (!el || !post) return;
 
-    const content = post.content != null ? post.content : blogContent[post.id];
+    const isEpub = post.format === 'epub';
+    const content = isEpub
+      ? (epubCache[post.id] ? epubCache[post.id].html : null)
+      : (post.content != null ? post.content : blogContent[post.id]);
 
-    // Not loaded yet → fetch, then this effect re-runs when blogContent updates.
+    // Not loaded yet → fetch/parse, then this effect re-runs when the cache updates.
     if (content == null) {
       el.innerHTML = '<p style="color:var(--fg-soft)">Loading…</p>';
+      if (isEpub) {
+        let alive = true;
+        loadEpub(post.id).catch(() => { if (alive && el) el.innerHTML = '<p style="color:var(--fg-soft)">This book could not be opened.</p>'; });
+        return () => { alive = false; };
+      }
       if (post.source === 'blog' && post.url) {
         const ctrl = new AbortController();
         fetchBlogContent(post.url, ctrl.signal)
@@ -194,7 +205,7 @@ export default function App() {
 
     const applyHl = () => { const hs = highlightsRef.current[post.id] || []; if (hs.length) applyHighlights(el, hs); };
     setActiveId(null);
-    progressiveRender(el, content, { onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
+    progressiveRender(el, content, { html: isEpub, onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
       if (r.aborted) return;
       applyHl();
       if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
@@ -206,7 +217,7 @@ export default function App() {
       if (sc) USER_SCROLL_EVENTS.forEach((ev) => sc.removeEventListener(ev, markUser));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, currentId, blogContent]);
+  }, [view, currentId, blogContent, epubCache]);
 
   const onScroll = (e) => {
     const sc = e.currentTarget;
@@ -382,6 +393,17 @@ export default function App() {
   // "Save As…" dialog) where available, else falls back to a download.
   const saveToDisk = async () => {
     if (!cur) return;
+    // EPUB: hand back the original book file.
+    if (cur.format === 'epub') {
+      const blob = await idbGetBlob(cur.id);
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = slug(cur.title) + '.epub';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      return;
+    }
     const raw = cur.content != null ? cur.content : blogContent[cur.id];
     if (raw == null) return;
     const hs = highlights[cur.id] || [];
@@ -415,13 +437,50 @@ export default function App() {
     setShowAdd(false);
     openPost(post.id);
   };
+  const looksLikeEpub = (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip';
   const looksLikeText = (f) => /\.(md|markdown|txt|text)$/i.test(f.name) || (f.type || '').startsWith('text');
+  // Store the raw .epub in IndexedDB (books are too big for localStorage) and
+  // keep small metadata as the post; parse full content lazily on open.
+  const ingestEpub = async (file) => {
+    try {
+      const u8 = new Uint8Array(await file.arrayBuffer());
+      const meta = parseEpubMeta(u8);
+      const id = uid();
+      await idbPutBlob(id, file);
+      const post = {
+        id, source: 'user', format: 'epub',
+        title: meta.title || file.name.replace(/\.epub$/i, ''),
+        author: meta.author || '',
+        excerpt: meta.excerpt || (meta.author ? 'by ' + meta.author : ''),
+        readTimeMin: meta.readTime || 0,
+        createdAt: Date.now(),
+      };
+      setUserPosts((prev) => [post, ...prev]);
+      setShowAdd(false);
+      openPost(id);
+    } catch (e) {
+      showNotice('Could not read this EPUB file.');
+    }
+  };
+  // Load + parse an EPUB from IndexedDB into the session cache.
+  const loadEpub = async (id) => {
+    const blob = await idbGetBlob(id);
+    if (!blob) throw new Error('missing');
+    const u8 = new Uint8Array(await blob.arrayBuffer());
+    const { html, imageUrls } = parseEpub(u8);
+    setEpubCache((m) => ({ ...m, [id]: { html, imageUrls } }));
+  };
+  const ingestFile = (f) => {
+    if (!f) return;
+    if (looksLikeEpub(f)) { ingestEpub(f); return; }
+    if (looksLikeText(f)) { f.text().then((txt) => ingestText(txt, f.name)).catch(() => {}); return; }
+    showNotice('Unsupported file — open a .md, .txt or .epub.');
+  };
   const openFromDisk = async () => {
     if (window.showOpenFilePicker) {
       try {
-        const [h] = await window.showOpenFilePicker({ multiple: false, types: [{ description: 'Text & Markdown', accept: { 'text/markdown': ['.md', '.markdown'], 'text/plain': ['.txt', '.text'] } }] });
-        const f = await h.getFile();
-        ingestText(await f.text(), f.name);
+        const [h] = await window.showOpenFilePicker({ multiple: false, types: [{ description: 'Books & text', accept: { 'application/epub+zip': ['.epub'], 'text/markdown': ['.md', '.markdown'], 'text/plain': ['.txt', '.text'] } }] });
+        ingestFile(await h.getFile());
         return;
       } catch (e) { if (e && e.name === 'AbortError') return; /* else fall back to input */ }
     }
@@ -430,8 +489,7 @@ export default function App() {
   const onHiddenFileChange = (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = ''; // reset so re-selecting the same file fires change again
-    if (!f) return;
-    f.text().then((txt) => ingestText(txt, f.name)).catch(() => {});
+    ingestFile(f);
   };
   const onDragOver = (e) => {
     if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); setDragging(true); }
@@ -441,8 +499,9 @@ export default function App() {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     e.preventDefault();
     setDragging(false);
-    const f = Array.from(e.dataTransfer.files).find(looksLikeText);
-    if (f) f.text().then((txt) => ingestText(txt, f.name)).catch(() => {});
+    const files = Array.from(e.dataTransfer.files);
+    const f = files.find(looksLikeEpub) || files.find(looksLikeText);
+    if (f) ingestFile(f);
   };
 
   // ---- add / delete ----
@@ -458,6 +517,14 @@ export default function App() {
     openPost(post.id);
   };
   const delPost = (id) => {
+    const post = userPosts.find((p) => p.id === id);
+    if (post && post.format === 'epub') {
+      idbDeleteBlob(id).catch(() => {});
+      setEpubCache((m) => {
+        if (m[id]) (m[id].imageUrls || []).forEach((u) => URL.revokeObjectURL(u));
+        const n = { ...m }; delete n[id]; return n;
+      });
+    }
     setUserPosts((prev) => prev.filter((p) => p.id !== id));
     setProgress((prev) => { const n = { ...prev }; delete n[id]; return n; });
     setCollections((prev) => prev.map((f) => ({ ...f, items: f.items.filter((x) => x !== id) })));
@@ -484,7 +551,7 @@ export default function App() {
   // ---- derived ----
   const postReadTime = (p) => p.readTimeMin || (p.content ? readTime(p.content) : 1);
   const postExcerpt = (p) => (p.excerpt != null && p.excerpt !== '' ? p.excerpt : (p.content ? excerpt(p.content) : ''));
-  const sourceLabel = (p) => (p.source === 'user' ? 'Your file' : p.source === 'blog' ? 'Blog' : 'From me');
+  const sourceLabel = (p) => (p.format === 'epub' ? 'EPUB' : p.source === 'user' ? 'Your file' : p.source === 'blog' ? 'Blog' : 'From me');
 
   const cards = allPosts
     .map((p) => { const pr = progress[p.id] || {}; return { p, last: pr.lastRead || p.createdAt || 0 }; })
@@ -520,7 +587,7 @@ export default function App() {
 
   return (
     <div style={rootStyle} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-      <input ref={fileInputRef} type="file" accept=".md,.markdown,.txt,.text,text/markdown,text/plain" onChange={onHiddenFileChange} style={{ display: 'none' }} />
+      <input ref={fileInputRef} type="file" accept=".md,.markdown,.txt,.text,.epub,text/markdown,text/plain,application/epub+zip" onChange={onHiddenFileChange} style={{ display: 'none' }} />
       <div style={{ height: '100%', background: 'var(--bg)', color: 'var(--fg)', fontFamily: "ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif", position: 'relative', overflow: 'hidden', transition: 'background .35s ease,color .35s ease' }}>
 
         {/* ---- drag-and-drop overlay ---- */}
@@ -528,7 +595,7 @@ export default function App() {
           <div style={{ position: 'absolute', inset: 0, zIndex: 60, background: 'color-mix(in srgb, var(--bg) 82%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
             <div style={{ border: '2px dashed var(--accent)', borderRadius: 18, padding: '48px 64px', textAlign: 'center', background: 'var(--surface)' }}>
               <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 26, color: 'var(--fg)', marginBottom: 6 }}>Drop to read</div>
-              <div style={{ fontSize: 14, color: 'var(--fg-soft)' }}>Release a .md, .markdown or .txt file</div>
+              <div style={{ fontSize: 14, color: 'var(--fg-soft)' }}>Release a Markdown, text or EPUB file</div>
             </div>
           </div>
         )}
@@ -768,7 +835,7 @@ export default function App() {
               <label style={{ display: 'block', fontSize: 12, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 8 }}>Paste markdown</label>
               <textarea value={addBody} onChange={(e) => setAddBody(e.target.value)} placeholder={'Paste or type anything here — plain text is fine.\n\n# A heading (optional)\n\nThen just write…'} style={{ width: '100%', height: 220, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg)', color: 'var(--fg)', fontSize: 14, fontFamily: "ui-monospace,'SF Mono',Menlo,monospace", lineHeight: 1.5, resize: 'vertical', marginBottom: 16 }} />
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <button onClick={openFromDisk} style={{ fontSize: 13, color: 'var(--fg)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, border: '1px dashed var(--border)', borderRadius: 8, padding: '8px 12px', background: 'transparent' }}>⬆ Open a .md file</button>
+                <button onClick={openFromDisk} style={{ fontSize: 13, color: 'var(--fg)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, border: '1px dashed var(--border)', borderRadius: 8, padding: '8px 12px', background: 'transparent' }}>⬆ Open a file (.md, .txt, .epub)</button>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button onClick={() => setShowAdd(false)} style={{ height: 42, padding: '0 18px', borderRadius: 999, border: '1px solid var(--border)', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 14 }}>Cancel</button>
                   <button onClick={saveAdd} style={{ height: 42, padding: '0 22px', borderRadius: 999, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Save &amp; read</button>
