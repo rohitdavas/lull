@@ -15,6 +15,8 @@ Two sources:
 
 Open a `.epub` like any other file. Lull unzips it, reads the package (title, author, reading order) and renders the chapters through the same pipeline in **reader mode** — the book's own CSS is dropped so it takes on Lull's typography, theme, text size and line width. Chapter headings feed the table of contents; highlighting and read-aloud work the same as anywhere. **Save** hands back the original `.epub`. (Highlights are stored locally and reappear on reopen; the `==…==` export applies to markdown, not EPUB.)
 
+Large books are handled: the unzip runs **off the main thread** (a worker) so the UI never freezes, fonts/CSS/media are skipped during decompression (a book's embedded fonts are often several MB of dead weight in reader mode), and each book is parsed once and cached for the session. A 3 MB book reopens from IndexedDB in ~100 ms.
+
 ## Reading
 
 - **Distraction-free.** Fullscreen toggle; on phones a tap on the text hides all chrome (tap again to restore). Installable as a PWA (`display: standalone`) so the address bar disappears.

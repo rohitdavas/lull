@@ -1,11 +1,22 @@
-// Minimal EPUB reader. Unzips the book, reads the OPF package for metadata and
-// the spine (reading order), then concatenates each chapter's body into one
-// HTML string for the reader — stripping the book's own CSS/scripts so it takes
-// on Lull's reader typography. Images are resolved to blob URLs.
+// Minimal EPUB reader. Unzips the book off the main thread, reads the OPF
+// package for metadata and the spine (reading order), then concatenates each
+// chapter's body into one HTML string for the reader — stripping the book's own
+// CSS/scripts so it takes on Lull's reader typography. Images become blob URLs.
 
-import { unzipSync, strFromU8 } from 'fflate';
+import { unzip, strFromU8 } from 'fflate';
 
 const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', bmp: 'image/bmp' };
+// We render in reader mode, so fonts/CSS/media are dead weight — don't spend
+// time (or memory) decompressing them. Big books often ship multi-MB fonts.
+const SKIP_RE = /\.(ttf|otf|woff2?|eot|css|mp3|mp4|m4a|aac|ogg|oga|wav|webm|mov)$/i;
+
+// Async unzip: fflate decompresses entries in a worker, keeping large books
+// from blocking the UI. The filter skips files we never use.
+function unzipAsync(u8) {
+  return new Promise((resolve, reject) => {
+    unzip(u8, { filter: (f) => !SKIP_RE.test(f.name) }, (err, files) => (err ? reject(err) : resolve(files)));
+  });
+}
 
 function parseXml(str, type = 'application/xml') {
   return new DOMParser().parseFromString(str, type);
@@ -46,31 +57,15 @@ function readOpf(files) {
     .map((ir) => manifest[ir.getAttribute('idref')])
     .filter((x) => x && /html|xml/.test(x.type));
   const meta = opf.querySelector('metadata');
-  return { opfPath, manifest, spine, title: dcText(meta, 'title'), author: dcText(meta, 'creator') };
+  return { opfPath, spine, title: dcText(meta, 'title'), author: dcText(meta, 'creator') };
 }
 
-// Lightweight pass for the library card: title, author, excerpt, read time.
-export function parseEpubMeta(u8) {
-  const files = unzipSync(u8);
+// Parse a whole book → { title, author, html, imageUrls, excerpt, readTime }.
+// Caller must revoke imageUrls when done with the book.
+export async function parseEpub(u8) {
+  const files = await unzipAsync(u8);
   const { opfPath, spine, title, author } = readOpf(files);
-  let text = '';
-  for (const item of spine) {
-    const path = resolvePath(opfPath, item.href.split('#')[0]);
-    const raw = files[path];
-    if (!raw) continue;
-    const doc = parseXml(strFromU8(raw), 'text/html');
-    text += ' ' + (doc.body ? doc.body.textContent : '');
-    if (text.length > 6000) break; // enough for excerpt/estimate
-  }
-  text = text.replace(/\s+/g, ' ').trim();
-  const words = text.split(/\s+/).filter(Boolean).length;
-  return { title, author, excerpt: text.slice(0, 180), readTime: Math.max(1, Math.round(words / 220)) };
-}
 
-// Full parse → { title, author, html, imageUrls }. Caller must revoke imageUrls.
-export function parseEpub(u8) {
-  const files = unzipSync(u8);
-  const { opfPath, spine, title, author } = readOpf(files);
   const imageUrls = [];
   const blobUrlFor = (path) => {
     const bytes = files[path];
@@ -82,6 +77,8 @@ export function parseEpub(u8) {
   };
 
   const parts = [];
+  let words = 0;
+  let excerpt = '';
   for (const item of spine) {
     const path = resolvePath(opfPath, item.href.split('#')[0]);
     const raw = files[path];
@@ -97,7 +94,16 @@ export function parseEpub(u8) {
         if (url) { img.setAttribute('src', url); img.removeAttribute('xlink:href'); img.removeAttribute('href'); }
       }
     });
+    const t = body.textContent || '';
+    words += t.split(/\s+/).filter(Boolean).length; // whole-book word count
+    if (excerpt.length < 220) excerpt += ' ' + t;   // light preview from the front
     parts.push('<section class="epub-ch">' + body.innerHTML + '</section>');
   }
-  return { title, author, html: parts.join('\n'), imageUrls };
+
+  return {
+    title, author, imageUrls,
+    html: parts.join('\n'),
+    excerpt: excerpt.replace(/\s+/g, ' ').trim().slice(0, 180),
+    readTime: Math.max(1, Math.round(words / 220)),
+  };
 }

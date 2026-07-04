@@ -9,7 +9,7 @@ import {
   slug,
 } from './lib/markdown.js';
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
-import { parseEpub, parseEpubMeta } from './lib/epub.js';
+import { parseEpub } from './lib/epub.js';
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
 
 const THEMES = {
@@ -442,19 +442,23 @@ export default function App() {
   // Store the raw .epub in IndexedDB (books are too big for localStorage) and
   // keep small metadata as the post; parse full content lazily on open.
   const ingestEpub = async (file) => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice('Opening book…');
     try {
       const u8 = new Uint8Array(await file.arrayBuffer());
-      const meta = parseEpubMeta(u8);
+      const parsed = await parseEpub(u8); // async unzip — doesn't block the UI
       const id = uid();
       await idbPutBlob(id, file);
+      setEpubCache((m) => ({ ...m, [id]: { html: parsed.html, imageUrls: parsed.imageUrls } })); // parse once
       const post = {
         id, source: 'user', format: 'epub',
-        title: meta.title || file.name.replace(/\.epub$/i, ''),
-        author: meta.author || '',
-        excerpt: meta.excerpt || (meta.author ? 'by ' + meta.author : ''),
-        readTimeMin: meta.readTime || 0,
+        title: parsed.title || file.name.replace(/\.epub$/i, ''),
+        author: parsed.author || '',
+        excerpt: parsed.excerpt || (parsed.author ? 'by ' + parsed.author : ''),
+        readTimeMin: parsed.readTime || 0,
         createdAt: Date.now(),
       };
+      setNotice(null);
       setUserPosts((prev) => [post, ...prev]);
       setShowAdd(false);
       openPost(id);
@@ -462,12 +466,12 @@ export default function App() {
       showNotice('Could not read this EPUB file.');
     }
   };
-  // Load + parse an EPUB from IndexedDB into the session cache.
+  // Load + parse an EPUB from IndexedDB into the session cache (after a reload).
   const loadEpub = async (id) => {
     const blob = await idbGetBlob(id);
     if (!blob) throw new Error('missing');
     const u8 = new Uint8Array(await blob.arrayBuffer());
-    const { html, imageUrls } = parseEpub(u8);
+    const { html, imageUrls } = await parseEpub(u8);
     setEpubCache((m) => ({ ...m, [id]: { html, imageUrls } }));
   };
   const ingestFile = (f) => {
