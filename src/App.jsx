@@ -50,6 +50,11 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [dataLossDismissed, setDataLossDismissed] = useState(() => !!load('mdreader.dismissedDataLoss', false));
+  const [isWide, setIsWide] = useState(() => (typeof matchMedia === 'function' ? matchMedia('(min-width: 900px)').matches : true));
+  const [tocDocked, setTocDocked] = useState(prefs0.tocDocked !== false); // docked by default on desktop
+  const [immersive, setImmersive] = useState(false); // chrome hidden (tap to toggle on phones)
+  const [isFs, setIsFs] = useState(false);
+  const [now, setNow] = useState(() => new Date());
 
   const articleRef = useRef(null);
   const scrollRef = useRef(null);
@@ -89,8 +94,37 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAdd]);
 
+  // ---- responsive / fullscreen / clock ----
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia('(min-width: 900px)');
+    const on = () => setIsWide(mq.matches);
+    mq.addEventListener ? mq.addEventListener('change', on) : mq.addListener(on);
+    return () => { mq.removeEventListener ? mq.removeEventListener('change', on) : mq.removeListener(on); };
+  }, []);
+  useEffect(() => {
+    const on = () => setIsFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 20000);
+    return () => clearInterval(t);
+  }, []);
+  // Keep the mobile status-bar colour in sync with the theme.
+  useEffect(() => {
+    let m = document.querySelector('meta[name="theme-color"]');
+    if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.appendChild(m); }
+    m.content = THEMES[theme]['--bg'];
+  }, [theme]);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); }
+    else { const el = document.documentElement; el.requestFullscreen && el.requestFullscreen().catch(() => {}); }
+  };
+
   // ---- persistence ----
-  useEffect(() => { save('mdreader.prefs', { theme, fontSize, lineWidth }); }, [theme, fontSize, lineWidth]);
+  useEffect(() => { save('mdreader.prefs', { theme, fontSize, lineWidth, tocDocked }); }, [theme, fontSize, lineWidth, tocDocked]);
   useEffect(() => { save('mdreader.posts', userPosts); }, [userPosts]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
 
@@ -164,7 +198,20 @@ export default function App() {
   };
 
   // ---- nav ----
-  const openPost = (id) => { setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); };
+  const openPost = (id) => { setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false); };
+
+  // On phones, a plain tap on the text hides/shows the chrome for full immersion.
+  const onReaderTap = (e) => {
+    if (isWide) return;
+    if (e.target.closest('a, button')) return;
+    if (window.getSelection && String(window.getSelection())) return; // don't toggle mid-selection
+    setImmersive((v) => !v);
+    setShowSettings(false);
+  };
+  const toggleContents = () => {
+    if (isWide) setTocDocked((d) => !d);
+    else { setShowToc((s) => !s); setShowSettings(false); }
+  };
   const openLibrary = () => { save('mdreader.progress', progressRef.current); setView('library'); setShowToc(false); setShowSettings(false); };
   const cycleTheme = () => setTheme((t) => THEME_ORDER[(THEME_ORDER.indexOf(t) + 1) % THEME_ORDER.length]);
   const incFont = () => setFontSize((f) => Math.min(26, f + 1));
@@ -288,6 +335,8 @@ export default function App() {
     else if (scrollPct < 0.02) minLeftLabel = rt + ' min read';
     else minLeftLabel = Math.max(1, Math.ceil(rt * (1 - scrollPct))) + ' min left';
   }
+  const clock = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const showDock = isWide && tocDocked;
 
   const rootStyle = { ...THEMES[theme], '--reader-fs': fontSize + 'px', '--reader-w': lineWidth + 'ch', height: '100dvh', minHeight: '100%', background: 'var(--bg)' };
 
@@ -373,24 +422,53 @@ export default function App() {
         {/* ============ READER ============ */}
         {view === 'reader' && (
           <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ height: 3, background: 'transparent', flexShrink: 0, position: 'relative', zIndex: 5 }}><div style={{ height: '100%', width: Math.round(scrollPct * 100) + '%', background: 'var(--accent)' }} /></div>
+            <div style={{ height: 3, background: 'transparent', flexShrink: 0, position: 'relative', zIndex: 5 }}><div style={{ height: '100%', width: Math.round(scrollPct * 100) + '%', background: 'var(--accent)', transition: 'width .15s ease' }} /></div>
 
-            <header style={{ flexShrink: 0, height: 54, display: 'flex', alignItems: 'center', gap: 4, padding: '0 clamp(12px,3vw,20px)', borderBottom: '1px solid var(--border)', position: 'relative', zIndex: 4 }}>
-              <button onClick={openLibrary} title="Library" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 19 }}>←</button>
-              <div style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 13, color: 'var(--fg-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 8px' }}>{cur ? cur.title : ''}</div>
-              <button onClick={saveToDisk} title="Save .md to disk" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
-              <button onClick={() => { setShowSettings((s) => !s); setShowToc(false); }} title="Display" style={{ width: 40, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'Newsreader,Georgia,serif', fontSize: 19, fontWeight: 500 }}>Aa</button>
-              <button onClick={() => { setShowToc((s) => !s); setShowSettings(false); }} title="Contents" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>☰</button>
-            </header>
+            {!immersive && (
+              <header style={{ flexShrink: 0, height: 54, display: 'flex', alignItems: 'center', gap: 4, padding: '0 clamp(12px,3vw,20px)', borderBottom: '1px solid var(--border)', position: 'relative', zIndex: 4 }}>
+                <button onClick={openLibrary} title="Library" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 19 }}>←</button>
+                <div style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 13, color: 'var(--fg-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 8px' }}>{cur ? cur.title : ''}</div>
+                <button onClick={saveToDisk} title="Save .md to disk" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
+                <button onClick={toggleFullscreen} title={isFs ? 'Exit fullscreen' : 'Fullscreen'} style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 16 }}>{isFs ? '⤡' : '⤢'}</button>
+                <button onClick={() => { setShowSettings((s) => !s); setShowToc(false); }} title="Display" style={{ width: 40, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'Newsreader,Georgia,serif', fontSize: 19, fontWeight: 500 }}>Aa</button>
+                <button onClick={toggleContents} title="Contents" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: showDock ? 'var(--bg)' : 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>☰</button>
+              </header>
+            )}
 
-            <div className="mdr-scroll" ref={scrollRef} onScroll={onScroll} style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
-              <div style={{ maxWidth: 'var(--reader-w,66ch)', margin: '0 auto', padding: 'clamp(40px,7vw,88px) clamp(22px,6vw,32px) 40vh' }}>
-                <div style={{ fontSize: 12, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600, marginBottom: 18 }}>{cur ? sourceLabel(cur) : ''}</div>
-                <div ref={articleRef} data-article="" />
+            <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+              {/* docked table of contents (desktop) */}
+              {showDock && (
+                <aside className="mdr-scroll" style={{ width: 280, flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '22px 14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px', marginBottom: 12 }}>
+                    <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Contents</div>
+                    <button onClick={() => setTocDocked(false)} title="Hide contents" style={{ width: 26, height: 26, borderRadius: 7, border: 'none', background: 'transparent', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16 }}>⇤</button>
+                  </div>
+                  {toc.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {toc.map((h) => (
+                        <button key={h.id} onClick={() => jumpTo(h.id)} style={{ textAlign: 'left', border: 'none', background: activeId === h.id ? 'var(--bg)' : 'transparent', cursor: 'pointer', fontSize: 13.5, lineHeight: 1.35, padding: '6px 8px', borderRadius: 7, paddingLeft: (h.level - 1) * 12 + 8, color: activeId === h.id ? 'var(--fg)' : 'var(--fg-soft)', fontWeight: activeId === h.id ? 600 : 400 }}>{h.text}</button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: 'var(--fg-soft)', padding: '0 8px' }}>No sections in this piece.</div>
+                  )}
+                </aside>
+              )}
+
+              <div className="mdr-scroll" ref={scrollRef} onScroll={onScroll} onClick={onReaderTap} style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
+                <div style={{ maxWidth: 'var(--reader-w,66ch)', margin: '0 auto', padding: 'clamp(40px,7vw,88px) clamp(22px,6vw,32px) 40vh' }}>
+                  <div style={{ fontSize: 12, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600, marginBottom: 18 }}>{cur ? sourceLabel(cur) : ''}</div>
+                  <div ref={articleRef} data-article="" />
+                </div>
               </div>
             </div>
 
-            <div style={{ flexShrink: 0, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', borderTop: '1px solid var(--border)', fontSize: 12, letterSpacing: '.02em', color: 'var(--fg-soft)' }}>{minLeftLabel}</div>
+            {!immersive && (
+              <div style={{ flexShrink: 0, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, borderTop: '1px solid var(--border)', fontSize: 12, letterSpacing: '.02em', color: 'var(--fg-soft)' }}>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{clock}</span>
+                {minLeftLabel && <><span style={{ opacity: .5 }}>·</span><span>{minLeftLabel}</span></>}
+              </div>
+            )}
 
             {showSettings && (
               <>

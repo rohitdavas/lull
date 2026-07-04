@@ -1,0 +1,11 @@
+{
+  "name": "Lull",
+  "short_name": "Lull",
+  "description": "A quiet markdown reader that picks up where you left off.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4ecd8",
+  "theme_color": "#f4ecd8"
+}
