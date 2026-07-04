@@ -47,9 +47,13 @@ export default function App() {
   const [toc, setToc] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [scrollPct, setScrollPct] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [dataLossDismissed, setDataLossDismissed] = useState(() => !!load('mdreader.dismissedDataLoss', false));
 
   const articleRef = useRef(null);
   const scrollRef = useRef(null);
+  const fileInputRef = useRef(null);
   const headingsRef = useRef([]);
   const progressRef = useRef(progress);
   useEffect(() => { progressRef.current = progress; }, [progress]);
@@ -66,6 +70,24 @@ export default function App() {
       .catch(() => { if (alive) setBlogsLoaded(true); });
     return () => { alive = false; };
   }, []);
+
+  // ---- paste markdown anywhere (outside a text field) to read it ----
+  useEffect(() => {
+    const onPaste = (e) => {
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (showAdd) return;
+      const dt = e.clipboardData;
+      if (!dt) return;
+      const file = Array.from(dt.files || []).find(looksLikeText);
+      if (file) { e.preventDefault(); file.text().then((txt) => ingestText(txt, file.name)).catch(() => {}); return; }
+      const text = dt.getData('text/plain');
+      if (text && text.trim()) { e.preventDefault(); setAddTitle(''); setAddBody(text); setShowAdd(true); }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAdd]);
 
   // ---- persistence ----
   useEffect(() => { save('mdreader.prefs', { theme, fontSize, lineWidth }); }, [theme, fontSize, lineWidth]);
@@ -156,32 +178,74 @@ export default function App() {
     setShowToc(false);
   };
 
-  const downloadCurrent = () => {
+  // Save the current piece to disk. Uses the File System Access API (real
+  // "Save As…" dialog) where available, else falls back to a download.
+  const saveToDisk = async () => {
     if (!cur) return;
     const content = cur.content != null ? cur.content : blogContent[cur.id];
     if (content == null) return;
+    const name = slug(cur.title) + '.md';
+    if (window.showSaveFilePicker) {
+      try {
+        const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }] });
+        const w = await h.createWritable();
+        await w.write(content);
+        await w.close();
+        return;
+      } catch (e) { if (e && e.name === 'AbortError') return; /* else fall through to download */ }
+    }
     const blob = new Blob([content], { type: 'text/markdown' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = slug(cur.title) + '.md';
+    a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
+  // ---- opening files (drag-drop / paste / picker) ----
+  // Turn raw markdown text into a post and start reading it immediately.
+  const ingestText = (text, name) => {
+    const body = (text || '').trim();
+    if (!body) return;
+    const title = titleFromHeading(body) || (name ? name.replace(/\.(md|markdown|txt|text)$/i, '') : '') || firstLineTitle(body) || 'Untitled';
+    const post = { id: uid(), title, content: body, source: 'user', createdAt: Date.now() };
+    setUserPosts((prev) => [post, ...prev]);
+    setShowAdd(false);
+    openPost(post.id);
+  };
+  const looksLikeText = (f) => /\.(md|markdown|txt|text)$/i.test(f.name) || (f.type || '').startsWith('text');
+  const openFromDisk = async () => {
+    if (window.showOpenFilePicker) {
+      try {
+        const [h] = await window.showOpenFilePicker({ multiple: false, types: [{ description: 'Text & Markdown', accept: { 'text/markdown': ['.md', '.markdown'], 'text/plain': ['.txt', '.text'] } }] });
+        const f = await h.getFile();
+        ingestText(await f.text(), f.name);
+        return;
+      } catch (e) { if (e && e.name === 'AbortError') return; /* else fall back to input */ }
+    }
+    if (fileInputRef.current) fileInputRef.current.click();
+  };
+  const onHiddenFileChange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = ''; // reset so re-selecting the same file fires change again
+    if (!f) return;
+    f.text().then((txt) => ingestText(txt, f.name)).catch(() => {});
+  };
+  const onDragOver = (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); setDragging(true); }
+  };
+  const onDragLeave = (e) => { if (e.target === e.currentTarget) setDragging(false); };
+  const onDrop = (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    setDragging(false);
+    const f = Array.from(e.dataTransfer.files).find(looksLikeText);
+    if (f) f.text().then((txt) => ingestText(txt, f.name)).catch(() => {});
+  };
+
   // ---- add / delete ----
   const openAdd = () => { setAddTitle(''); setAddBody(''); setShowAdd(true); };
-  const onFile = (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
-    const r = new FileReader();
-    r.onload = () => {
-      const text = String(r.result || '');
-      const t = titleFromHeading(text) || f.name.replace(/\.(md|markdown|txt)$/i, '');
-      setAddBody(text);
-      setAddTitle((cur0) => cur0 || t);
-    };
-    r.readAsText(f);
-  };
+  const dismissDataLoss = () => { setDataLossDismissed(true); save('mdreader.dismissedDataLoss', true); };
   const saveAdd = () => {
     const body = addBody.trim();
     if (!body) { setShowAdd(false); return; }
@@ -228,8 +292,19 @@ export default function App() {
   const rootStyle = { ...THEMES[theme], '--reader-fs': fontSize + 'px', '--reader-w': lineWidth + 'ch', height: '100dvh', minHeight: '100%', background: 'var(--bg)' };
 
   return (
-    <div style={rootStyle}>
+    <div style={rootStyle} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+      <input ref={fileInputRef} type="file" accept=".md,.markdown,.txt,.text,text/markdown,text/plain" onChange={onHiddenFileChange} style={{ display: 'none' }} />
       <div style={{ height: '100%', background: 'var(--bg)', color: 'var(--fg)', fontFamily: "ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif", position: 'relative', overflow: 'hidden', transition: 'background .35s ease,color .35s ease' }}>
+
+        {/* ---- drag-and-drop overlay ---- */}
+        {dragging && (
+          <div style={{ position: 'absolute', inset: 0, zIndex: 60, background: 'color-mix(in srgb, var(--bg) 82%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+            <div style={{ border: '2px dashed var(--accent)', borderRadius: 18, padding: '48px 64px', textAlign: 'center', background: 'var(--surface)' }}>
+              <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 26, color: 'var(--fg)', marginBottom: 6 }}>Drop to read</div>
+              <div style={{ fontSize: 14, color: 'var(--fg-soft)' }}>Release a .md, .markdown or .txt file</div>
+            </div>
+          </div>
+        )}
 
         {/* ============ LIBRARY ============ */}
         {view === 'library' && (
@@ -240,11 +315,22 @@ export default function App() {
                   <h1 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 500, fontSize: 'clamp(38px,7vw,58px)', lineHeight: .95, letterSpacing: '-.025em', margin: '0 0 8px' }}>Lull</h1>
                   <div style={{ fontSize: 13, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Where I left off</div>
                 </div>
-                <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
+                <div style={{ display: 'flex', gap: 10, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <button onClick={() => setShowPrivacy(true)} title="Privacy & your data" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🔒</button>
                   <button onClick={cycleTheme} title="Change theme" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{GLYPH[theme]}</button>
+                  <button onClick={openFromDisk} title="Open a markdown file from disk" style={{ height: 42, padding: '0 16px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Open</button>
                   <button onClick={openAdd} style={{ height: 42, padding: '0 18px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ fontSize: 18, lineHeight: 0 }}>+</span> Add markdown</button>
                 </div>
               </header>
+
+              {userPosts.length > 0 && !dataLossDismissed && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', marginBottom: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12 }}>
+                  <div style={{ flex: 1, minWidth: 200, fontSize: 13, lineHeight: 1.5, color: 'var(--fg-soft)' }}>
+                    Files you add live only in this browser and aren’t synced anywhere. Clearing browser data will remove them — open a piece and use <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>Save (↓)</strong> to keep a copy on disk.
+                  </div>
+                  <button onClick={dismissDataLoss} style={{ height: 34, padding: '0 14px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', cursor: 'pointer', fontSize: 13, flexShrink: 0 }}>Got it</button>
+                </div>
+              )}
 
               {cards.length > 0 && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,260px),1fr))', gap: 'clamp(14px,2.5vw,20px)' }}>
@@ -275,6 +361,11 @@ export default function App() {
                   <button onClick={openAdd} style={{ height: 42, padding: '0 20px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>+ Add markdown</button>
                 </div>
               )}
+
+              <div style={{ marginTop: 48, paddingTop: 20, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--fg-soft)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span>🔒 Private — your files stay on this device. Nothing is uploaded, and no internet is needed to read them.</span>
+                <button onClick={() => setShowPrivacy(true)} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 12.5, padding: 0, textDecoration: 'underline' }}>Learn more</button>
+              </div>
             </div>
           </div>
         )}
@@ -287,7 +378,7 @@ export default function App() {
             <header style={{ flexShrink: 0, height: 54, display: 'flex', alignItems: 'center', gap: 4, padding: '0 clamp(12px,3vw,20px)', borderBottom: '1px solid var(--border)', position: 'relative', zIndex: 4 }}>
               <button onClick={openLibrary} title="Library" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 19 }}>←</button>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 13, color: 'var(--fg-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 8px' }}>{cur ? cur.title : ''}</div>
-              <button onClick={downloadCurrent} title="Download .md" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
+              <button onClick={saveToDisk} title="Save .md to disk" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
               <button onClick={() => { setShowSettings((s) => !s); setShowToc(false); }} title="Display" style={{ width: 40, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'Newsreader,Georgia,serif', fontSize: 19, fontWeight: 500 }}>Aa</button>
               <button onClick={() => { setShowToc((s) => !s); setShowSettings(false); }} title="Contents" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>☰</button>
             </header>
@@ -364,14 +455,35 @@ export default function App() {
               <label style={{ display: 'block', fontSize: 12, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 8 }}>Paste markdown</label>
               <textarea value={addBody} onChange={(e) => setAddBody(e.target.value)} placeholder={'Paste or type anything here — plain text is fine.\n\n# A heading (optional)\n\nThen just write…'} style={{ width: '100%', height: 220, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg)', color: 'var(--fg)', fontSize: 14, fontFamily: "ui-monospace,'SF Mono',Menlo,monospace", lineHeight: 1.5, resize: 'vertical', marginBottom: 16 }} />
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <label style={{ fontSize: 13, color: 'var(--fg-soft)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ border: '1px dashed var(--border)', borderRadius: 8, padding: '8px 12px' }}>⬆ Upload .md file</span>
-                  <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" onChange={onFile} style={{ display: 'none' }} />
-                </label>
+                <button onClick={openFromDisk} style={{ fontSize: 13, color: 'var(--fg)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, border: '1px dashed var(--border)', borderRadius: 8, padding: '8px 12px', background: 'transparent' }}>⬆ Open a .md file</button>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button onClick={() => setShowAdd(false)} style={{ height: 42, padding: '0 18px', borderRadius: 999, border: '1px solid var(--border)', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 14 }}>Cancel</button>
                   <button onClick={saveAdd} style={{ height: 42, padding: '0 22px', borderRadius: 999, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Save &amp; read</button>
                 </div>
+              </div>
+              <div style={{ marginTop: 14, fontSize: 12, color: 'var(--fg-soft)', lineHeight: 1.5 }}>You can also <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>drag a file</strong> anywhere onto this window, or <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>paste</strong> text to open it.</div>
+            </div>
+          </div>
+        )}
+
+        {/* ============ PRIVACY MODAL ============ */}
+        {showPrivacy && (
+          <div onClick={() => setShowPrivacy(false)} style={{ position: 'absolute', inset: 0, zIndex: 50, background: 'rgba(0,0,0,.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div onClick={(e) => e.stopPropagation()} className="mdr-scroll" style={{ width: '100%', maxWidth: 500, maxHeight: '86vh', overflowY: 'auto', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: 28, boxShadow: '0 20px 60px rgba(0,0,0,.25)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 22, margin: 0 }}>🔒 Private by design</h2>
+                <button onClick={() => setShowPrivacy(false)} style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 20 }}>×</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 14.5, lineHeight: 1.6, color: 'var(--fg)' }}>
+                <p style={{ margin: 0 }}>Lull runs entirely in your browser. The files you add — by pasting, dropping, or opening from disk — <strong style={{ fontWeight: 600 }}>never leave this device</strong>. There is no server, no account, and nothing is uploaded. Your texts are your own.</p>
+                <p style={{ margin: 0, color: 'var(--fg-soft)' }}>You don’t even need an internet connection to read files you’ve added.</p>
+                <div style={{ padding: 14, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 12, fontSize: 13.5, lineHeight: 1.55, color: 'var(--fg-soft)' }}>
+                  <div style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 6 }}>Keep your work safe</div>
+                  Because everything is stored locally, your added files <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>are not synced</strong> and won’t follow you to another browser or device. Clearing your browser data will erase them. Use <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>Save (↓)</strong> in the reader to keep a copy on your disk.
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 22 }}>
+                <button onClick={() => setShowPrivacy(false)} style={{ height: 42, padding: '0 22px', borderRadius: 999, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Got it</button>
               </div>
             </div>
           </div>
