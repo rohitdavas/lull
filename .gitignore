@@ -2,3 +2,6 @@
 node_modules/
 dist/
 *.local
+
+# Generated at build time by scripts/build-manifest.mjs
+public/blogs/manifest.json

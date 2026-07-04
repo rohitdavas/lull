@@ -5,7 +5,10 @@
   "description": "Lull — a quiet markdown reader that picks up where you left off.",
   "type": "module",
   "scripts": {
+    "manifest": "node scripts/build-manifest.mjs",
+    "predev": "node scripts/build-manifest.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/build-manifest.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

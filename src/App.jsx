@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { blogPosts } from './blogs.js';
+import { loadBlogIndex, fetchBlogContent } from './blogs.js';
 import {
-  renderMarkdown,
+  progressiveRender,
   titleFromHeading,
   firstLineTitle,
   readTime,
@@ -16,6 +16,7 @@ const THEMES = {
 };
 const THEME_ORDER = ['sepia', 'light', 'dark'];
 const GLYPH = { sepia: '◐', light: '☀', dark: '☾' };
+const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 
 function load(k, fb) {
   try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; }
@@ -31,6 +32,9 @@ export default function App() {
   const [view, setView] = useState('library');
   const [currentId, setCurrentId] = useState(null);
   const [userPosts, setUserPosts] = useState(() => { const p = load('mdreader.posts', []); return Array.isArray(p) ? p : []; });
+  const [blogPosts, setBlogPosts] = useState([]);
+  const [blogsLoaded, setBlogsLoaded] = useState(false);
+  const [blogContent, setBlogContent] = useState({}); // id -> raw markdown (cache)
   const [progress, setProgress] = useState(() => load('mdreader.progress', {}) || {});
   const [theme, setTheme] = useState(prefs0.theme || 'sepia');
   const [fontSize, setFontSize] = useState(prefs0.fontSize || 19);
@@ -50,36 +54,78 @@ export default function App() {
   const progressRef = useRef(progress);
   useEffect(() => { progressRef.current = progress; }, [progress]);
 
-  const allPosts = useMemo(() => [...blogPosts, ...userPosts], [userPosts]);
+  const allPosts = useMemo(() => [...blogPosts, ...userPosts], [blogPosts, userPosts]);
   const findPost = (id) => allPosts.find((p) => p.id === id) || null;
   const cur = findPost(currentId);
+
+  // ---- load the blog index once ----
+  useEffect(() => {
+    let alive = true;
+    loadBlogIndex()
+      .then((list) => { if (alive) { setBlogPosts(list); setBlogsLoaded(true); } })
+      .catch(() => { if (alive) setBlogsLoaded(true); });
+    return () => { alive = false; };
+  }, []);
 
   // ---- persistence ----
   useEffect(() => { save('mdreader.prefs', { theme, fontSize, lineWidth }); }, [theme, fontSize, lineWidth]);
   useEffect(() => { save('mdreader.posts', userPosts); }, [userPosts]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
 
-  // ---- render the article + build TOC + restore scroll ----
+  // ---- reader: fetch (if needed) + progressively render + restore scroll ----
   useEffect(() => {
     if (view !== 'reader') return;
     const el = articleRef.current, sc = scrollRef.current;
     const post = findPost(currentId);
     if (!el || !post) return;
-    el.innerHTML = renderMarkdown(post.content);
-    const hs = Array.from(el.querySelectorAll('h1, h2, h3'));
-    const t = hs.map((h, i) => { h.id = 'sec-' + i; return { id: 'sec-' + i, text: h.textContent, level: +h.tagName[1] }; });
-    headingsRef.current = hs;
-    setToc(t);
-    setActiveId(t[0] ? t[0].id : null);
-    requestAnimationFrame(() => {
-      if (!sc) return;
-      const pr = progressRef.current[post.id];
-      const pct = pr && pr.scroll ? pr.scroll : 0;
-      sc.scrollTop = pct * (sc.scrollHeight - sc.clientHeight);
-      setScrollPct(pct);
+
+    const content = post.content != null ? post.content : blogContent[post.id];
+
+    // Not loaded yet → fetch, then this effect re-runs when blogContent updates.
+    if (content == null) {
+      el.innerHTML = '<p style="color:var(--fg-soft)">Loading…</p>';
+      if (post.source === 'blog' && post.url) {
+        const ctrl = new AbortController();
+        fetchBlogContent(post.url, ctrl.signal)
+          .then((text) => setBlogContent((m) => ({ ...m, [post.id]: text })))
+          .catch(() => { if (!ctrl.signal.aborted && el) el.innerHTML = '<p style="color:var(--fg-soft)">This piece could not be loaded.</p>'; });
+        return () => ctrl.abort();
+      }
+      return;
+    }
+
+    // Progressive render.
+    const ctrl = new AbortController();
+    const savedPct = (progressRef.current[post.id] && progressRef.current[post.id].scroll) || 0;
+    let userTook = savedPct <= 0.001; // nothing to restore → let the reader stay at top
+    const markUser = () => { userTook = true; };
+    if (sc) USER_SCROLL_EVENTS.forEach((ev) => sc.addEventListener(ev, markUser, { passive: true }));
+
+    const syncToc = () => {
+      const hs = Array.from(el.querySelectorAll('h1, h2, h3'));
+      hs.forEach((h, i) => { if (!h.id) h.id = 'sec-' + i; });
+      headingsRef.current = hs;
+      setToc(hs.map((h, i) => ({ id: h.id || 'sec-' + i, text: h.textContent, level: +h.tagName[1] })));
+    };
+    const anchor = () => {
+      if (userTook || !sc) return;
+      const max = sc.scrollHeight - sc.clientHeight;
+      if (max > 0) sc.scrollTop = savedPct * max; // keep near saved position as content streams in
+    };
+
+    setActiveId(null);
+    progressiveRender(el, content, { onBatch: () => { syncToc(); anchor(); }, signal: ctrl.signal }).then((r) => {
+      if (r.aborted) return;
+      if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
+      if (headingsRef.current[0]) setActiveId((a) => a || headingsRef.current[0].id);
     });
+
+    return () => {
+      ctrl.abort();
+      if (sc) USER_SCROLL_EVENTS.forEach((ev) => sc.removeEventListener(ev, markUser));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, currentId]);
+  }, [view, currentId, blogContent]);
 
   const onScroll = (e) => {
     const sc = e.currentTarget;
@@ -112,7 +158,9 @@ export default function App() {
 
   const downloadCurrent = () => {
     if (!cur) return;
-    const blob = new Blob([cur.content], { type: 'text/markdown' });
+    const content = cur.content != null ? cur.content : blogContent[cur.id];
+    if (content == null) return;
+    const blob = new Blob([content], { type: 'text/markdown' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = slug(cur.title) + '.md';
@@ -149,8 +197,8 @@ export default function App() {
   };
 
   // ---- derived ----
-  const postReadTime = (p) => p.readTimeMin || readTime(p.content);
-  const postExcerpt = (p) => (p.excerpt != null && p.excerpt !== '' ? p.excerpt : excerpt(p.content));
+  const postReadTime = (p) => p.readTimeMin || (p.content ? readTime(p.content) : 1);
+  const postExcerpt = (p) => (p.excerpt != null && p.excerpt !== '' ? p.excerpt : (p.content ? excerpt(p.content) : ''));
   const sourceLabel = (p) => (p.source === 'user' ? 'Your file' : p.source === 'blog' ? 'Blog' : 'From me');
 
   const cards = allPosts
@@ -220,7 +268,7 @@ export default function App() {
                 </div>
               )}
 
-              {cards.length === 0 && (
+              {cards.length === 0 && blogsLoaded && (
                 <div style={{ textAlign: 'center', padding: '80px 20px', color: 'var(--fg-soft)' }}>
                   <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 24, color: 'var(--fg)', marginBottom: 10 }}>Nothing to read yet.</div>
                   <div style={{ fontSize: 15, marginBottom: 24 }}>Add a markdown file to begin.</div>
