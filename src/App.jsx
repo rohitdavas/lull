@@ -10,7 +10,7 @@ import {
   slug,
 } from './lib/markdown.js';
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
-import { openEpub, chapterText, loadChapter } from './lib/epub.js';
+import { openEpub, chapterText, loadChapter, resolveTocLink } from './lib/epub.js';
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
 import { SUPPORT, isSupporter, redeemSupporterCode } from './support.js';
 
@@ -113,6 +113,7 @@ export default function App() {
   const imageUrlsRef = useRef([]);        // blob URLs to revoke on leaving the book
   const chapterIdxRef = useRef(0);
   useEffect(() => { chapterIdxRef.current = chapterIdx; }, [chapterIdx]);
+  const pendingAnchorRef = useRef(null);  // #id to scroll to after the next chapter renders
   const chapterRenderRef = useRef(null);
 
   const allPosts = useMemo(() => [...blogPosts, ...userPosts], [blogPosts, userPosts]);
@@ -323,6 +324,15 @@ export default function App() {
     setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false);
   };
 
+  // Scroll to an element by id within the current chapter. Returns whether it hit.
+  const scrollToAnchor = (id, smooth = true) => {
+    const art = articleRef.current;
+    if (!art || !id) return false;
+    const el = art.querySelector('#' + (window.CSS && CSS.escape ? CSS.escape(id) : id));
+    if (el) el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: smooth ? 'center' : 'start' });
+    return !!el;
+  };
+
   const onReaderTap = (e) => {
     // Tapping an existing highlight → actions (remove / copy / look up).
     const hlEl = e.target.closest('mark.user-hl');
@@ -347,6 +357,23 @@ export default function App() {
       const el = id && articleRef.current.querySelector('#' + (window.CSS && CSS.escape ? CSS.escape(id) : id));
       if (el) { e.preventDefault(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
       return;
+    }
+    // EPUB internal link (e.g. the book's own contents page) → jump to that chapter
+    // instead of letting the browser follow a relative URL and navigate out of the app.
+    const bookLink = e.target.closest('a[href]');
+    const sess = epubRef.current;
+    if (bookLink && sess) {
+      const tgt = resolveTocLink(sess.spine, sess.spine[chapterIdxRef.current].path, bookLink.getAttribute('href'));
+      if (tgt) {
+        e.preventDefault();
+        if (tgt.index < 0 || tgt.index === chapterIdxRef.current) {
+          scrollToAnchor(tgt.fragment); // within current chapter
+        } else {
+          pendingAnchorRef.current = tgt.fragment || null;
+          goChapter(tgt.index);
+        }
+        return;
+      }
     }
     if (e.target.closest('a, button')) return;
     // On phones, a plain tap on the text hides/shows the chrome for full immersion.
@@ -584,6 +611,8 @@ export default function App() {
     const ctrl = new AbortController();
     chapterRenderRef.current = ctrl;
     setChapterLoading(true);
+    const wantAnchor = pendingAnchorRef.current; // a #id from a contents link, if any
+    pendingAnchorRef.current = null;
 
     let html = chapterCacheRef.current[clamp];
     if (html == null) {
@@ -612,7 +641,11 @@ export default function App() {
       cleanupUser();
       if (r.aborted) return;
       applyHl();
-      if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
+      if (wantAnchor && scrollToAnchor(wantAnchor, false)) {
+        // Jumped to a specific spot from a contents link — that wins over saved scroll.
+      } else if (!userTook && sc) {
+        requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
+      }
       setChapterLoading(false);
       if (voiceRef.current.pendingResume) { voiceRef.current.pendingResume = false; startVoiceFrom(0); }
     });

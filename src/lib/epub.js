@@ -40,6 +40,21 @@ function resolvePath(fromFile, rel) {
   return stack.join('/');
 }
 
+// Resolve an in-book link clicked in a rendered chapter (e.g. the book's own
+// table of contents) to a spine target. `fromPath` is the current chapter's zip
+// path; `href` is the anchor's raw href. Returns { index, fragment } — index is
+// the spine index of the target chapter (or -1 for a link within the current
+// chapter), fragment is the trailing #id (or ''). Returns null for external
+// links (http, mailto, …) or targets not in the spine, which the caller lets be.
+export function resolveTocLink(spine, fromPath, href) {
+  if (!href || /^(https?:|mailto:|tel:|data:|dict:|blob:|javascript:)/i.test(href)) return null;
+  const [rel, fragment = ''] = href.split('#');
+  if (!rel) return { index: -1, fragment }; // pure "#id" → within current chapter
+  const target = resolvePath(fromPath, rel);
+  const index = spine.findIndex((s) => s.path === target);
+  return index >= 0 ? { index, fragment } : null;
+}
+
 function dcText(metaEl, name) {
   if (!metaEl) return '';
   for (const el of metaEl.getElementsByTagName('*')) {
