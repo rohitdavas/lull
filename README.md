@@ -4,6 +4,10 @@ A quiet, distraction-free markdown reader that picks up where you left off. Sepi
 
 Built as a single static React app (Vite). No backend, no database, no account. **Your files are your own — nothing is uploaded, and you don't need an internet connection to read files you've added.**
 
+## Support & monetization
+
+Lull is free. There's a gentle **♥ Support** button (and a "you finished — support?" nudge) that links to whatever donation platforms you configure in [`src/support.js`](src/support.js) (Buy Me a Coffee, Ko-fi, GitHub Sponsors, Stripe). Supporters can unlock a few bonus reading themes with a code — honor-based and client-side, in keeping with "no accounts, no tracking." The full plan for reaching ~€500/mo (donations, memberships, affiliate, a future sync subscription) is in [MONETIZATION.md](MONETIZATION.md). Nothing is enabled until you add your own links.
+
 ## Content
 
 Two sources:

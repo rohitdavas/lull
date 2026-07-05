@@ -11,14 +11,28 @@ import {
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
 import { openEpub, chapterText, loadChapter } from './lib/epub.js';
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
+import { SUPPORT, isSupporter, redeemSupporterCode } from './support.js';
 
 const THEMES = {
   sepia: { '--bg': '#f4ecd8', '--surface': '#faf4e3', '--fg': '#41372a', '--fg-soft': '#8c7a5f', '--border': '#e4d8bd', '--accent': '#a07d4f' },
   light: { '--bg': '#fcfcfb', '--surface': '#ffffff', '--fg': '#1b1b19', '--fg-soft': '#77756e', '--border': '#e9e8e3', '--accent': '#3a3a37' },
   dark: { '--bg': '#16161a', '--surface': '#1f1f24', '--fg': '#d8d6cf', '--fg-soft': '#8b8983', '--border': '#2e2e35', '--accent': '#c2b48f' },
+  // supporter-only
+  forest: { '--bg': '#eaf0e6', '--surface': '#f4f8ef', '--fg': '#2b352a', '--fg-soft': '#6a7862', '--border': '#d3ddca', '--accent': '#5b7d4e' },
+  nord: { '--bg': '#2e3440', '--surface': '#3b4252', '--fg': '#e5e9f0', '--fg-soft': '#9098a6', '--border': '#434c5e', '--accent': '#88c0d0' },
+  rose: { '--bg': '#fbf1f0', '--surface': '#fff7f6', '--fg': '#3d2b2b', '--fg-soft': '#8c6f6d', '--border': '#efd9d6', '--accent': '#c0687e' },
 };
-const THEME_ORDER = ['sepia', 'light', 'dark'];
-const GLYPH = { sepia: '◐', light: '☀', dark: '☾' };
+const BASE_THEMES = ['sepia', 'light', 'dark'];
+const BONUS_THEMES = ['forest', 'nord', 'rose'];
+const THEME_ORDER = [...BASE_THEMES, ...BONUS_THEMES];
+const GLYPH = { sepia: '◐', light: '☀', dark: '☾', forest: '❦', nord: '❄', rose: '✿' };
+const SUPPORT_LINKS = [
+  { key: 'buyMeACoffee', label: '☕ Buy me a coffee', primary: true },
+  { key: 'koFi', label: 'Ko-fi' },
+  { key: 'githubSponsors', label: 'GitHub Sponsors' },
+  { key: 'stripeMonthly', label: 'Monthly (€3)' },
+  { key: 'stripeOneTime', label: 'One-time' },
+].filter((l) => SUPPORT[l.key] && SUPPORT[l.key].trim());
 const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 const popBtn = { border: 'none', background: 'transparent', color: 'var(--bg)', cursor: 'pointer', fontSize: 13.5, fontWeight: 500, padding: '7px 12px', borderRadius: 7, whiteSpace: 'nowrap' };
 const popDiv = { width: 1, height: 18, background: 'color-mix(in srgb, var(--bg) 30%, transparent)' };
@@ -59,6 +73,10 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [dataLossDismissed, setDataLossDismissed] = useState(() => !!load('mdreader.dismissedDataLoss', false));
+  const [showSupport, setShowSupport] = useState(false);
+  const [supporter, setSupporter] = useState(() => isSupporter());
+  const [supportCode, setSupportCode] = useState('');
+  const [codeError, setCodeError] = useState(false);
   const [isWide, setIsWide] = useState(() => (typeof matchMedia === 'function' ? matchMedia('(min-width: 900px)').matches : true));
   const [tocDocked, setTocDocked] = useState(prefs0.tocDocked !== false); // docked by default on desktop
   const [immersive, setImmersive] = useState(false); // chrome hidden (tap to toggle on phones)
@@ -458,7 +476,11 @@ export default function App() {
   };
   const toggleVoice = () => { if (speaking) stopVoice(); else startVoice(); };
   const openLibrary = () => { stopVoice(); setPopover(null); freeEpubSession(); setEpubDoc(null); save('mdreader.progress', progressRef.current); setView('library'); setShowToc(false); setShowSettings(false); };
-  const cycleTheme = () => setTheme((t) => THEME_ORDER[(THEME_ORDER.indexOf(t) + 1) % THEME_ORDER.length]);
+  const themeList = supporter ? THEME_ORDER : BASE_THEMES;
+  const cycleTheme = () => setTheme((t) => { const list = supporter ? THEME_ORDER : BASE_THEMES; const i = list.indexOf(t); return list[(i + 1) % list.length]; });
+  const chooseTheme = (t) => { if (BONUS_THEMES.includes(t) && !supporter) { openSupport(); return; } setTheme(t); };
+  const openSupport = () => { setSupportCode(''); setCodeError(false); setShowSupport(true); };
+  const redeemCode = () => { if (redeemSupporterCode(supportCode)) { setSupporter(true); setCodeError(false); } else setCodeError(true); };
   const incFont = () => setFontSize((f) => Math.min(26, f + 1));
   const decFont = () => setFontSize((f) => Math.max(15, f - 1));
 
@@ -767,6 +789,7 @@ export default function App() {
                   <div style={{ fontSize: 13, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Where I left off</div>
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <button onClick={openSupport} title={supporter ? 'You’re a supporter — thank you!' : 'Support Lull'} style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: supporter ? 'var(--accent)' : 'var(--surface)', color: supporter ? 'var(--surface)' : 'var(--accent)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>♥</button>
                   <button onClick={() => setShowPrivacy(true)} title="Privacy & your data" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🔒</button>
                   <button onClick={cycleTheme} title="Change theme" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{GLYPH[theme]}</button>
                   <button onClick={openFromDisk} title="Open a markdown file from disk" style={{ height: 42, padding: '0 16px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Open</button>
@@ -834,6 +857,8 @@ export default function App() {
               <div style={{ marginTop: 48, paddingTop: 20, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--fg-soft)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span>🔒 Private — your files stay on this device. Nothing is uploaded, and no internet is needed to read them.</span>
                 <button onClick={() => setShowPrivacy(true)} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 12.5, padding: 0, textDecoration: 'underline' }}>Learn more</button>
+                <span style={{ opacity: .4 }}>·</span>
+                <button onClick={openSupport} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 12.5, padding: 0, textDecoration: 'underline' }}>{supporter ? '♥ You support Lull' : '♥ Support Lull'}</button>
               </div>
             </div>
           </div>
@@ -913,6 +938,7 @@ export default function App() {
                   <>
                     <span style={{ fontVariantNumeric: 'tabular-nums' }}>{clock}</span>
                     {minLeftLabel && <><span style={{ opacity: .5 }}>·</span><span>{minLeftLabel}</span></>}
+                    {scrollPct >= 0.985 && !supporter && <><span style={{ opacity: .5 }}>·</span><button onClick={openSupport} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 12, padding: 0 }}>♥ Support Lull</button></>}
                   </>
                 )}
               </div>
@@ -923,9 +949,15 @@ export default function App() {
                 <div onClick={() => setShowSettings(false)} style={{ position: 'absolute', inset: 0, zIndex: 20 }} />
                 <div style={{ position: 'absolute', top: 60, right: 'clamp(12px,3vw,20px)', zIndex: 21, width: 'min(280px,calc(100vw - 24px))', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: 18, boxShadow: '0 12px 40px rgba(0,0,0,.14)' }}>
                   <div style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 10 }}>Theme</div>
-                  <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
-                    {THEME_ORDER.map((t) => (
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+                    {BASE_THEMES.map((t) => (
                       <button key={t} onClick={() => setTheme(t)} style={{ flex: 1, height: 38, borderRadius: 9, cursor: 'pointer', fontSize: 13, border: `1px solid ${theme === t ? 'var(--accent)' : 'var(--border)'}`, background: theme === t ? 'var(--accent)' : 'var(--bg)', color: theme === t ? 'var(--surface)' : 'var(--fg)' }}>{t[0].toUpperCase() + t.slice(1)}</button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}><span>♥ Supporter themes</span>{!supporter && <span style={{ fontSize: 10, opacity: .7 }}>· locked</span>}</div>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
+                    {BONUS_THEMES.map((t) => (
+                      <button key={t} onClick={() => chooseTheme(t)} title={supporter ? THEMES[t] && t : 'Support Lull to unlock'} style={{ flex: 1, height: 38, borderRadius: 9, cursor: 'pointer', fontSize: 15, position: 'relative', border: `1px solid ${theme === t ? 'var(--accent)' : 'var(--border)'}`, background: THEMES[t]['--bg'], color: THEMES[t]['--accent'], opacity: supporter ? 1 : .55 }}>{supporter ? GLYPH[t] : '🔒'}</button>
                     ))}
                   </div>
                   <div style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 10 }}>Text size</div>
@@ -1049,6 +1081,52 @@ export default function App() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 22 }}>
                 <button onClick={() => setShowPrivacy(false)} style={{ height: 42, padding: '0 22px', borderRadius: 999, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Got it</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ============ SUPPORT MODAL ============ */}
+        {showSupport && (
+          <div onClick={() => setShowSupport(false)} style={{ position: 'absolute', inset: 0, zIndex: 50, background: 'rgba(0,0,0,.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div onClick={(e) => e.stopPropagation()} className="mdr-scroll" style={{ width: '100%', maxWidth: 480, maxHeight: '86vh', overflowY: 'auto', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: 28, boxShadow: '0 20px 60px rgba(0,0,0,.25)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 22, margin: 0 }}>{supporter ? '♥ Thank you' : 'Support Lull'}</h2>
+                <button onClick={() => setShowSupport(false)} style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 20 }}>×</button>
+              </div>
+
+              {supporter ? (
+                <div style={{ fontSize: 14.5, lineHeight: 1.6, color: 'var(--fg)' }}>
+                  <p style={{ margin: '0 0 12px' }}>You’re a supporter — the bonus themes are unlocked in the reader’s <strong style={{ fontWeight: 600 }}>Aa</strong> menu. Thank you for keeping Lull calm, private, and free.</p>
+                  {SUPPORT_LINKS.length > 0 && <p style={{ margin: 0, color: 'var(--fg-soft)', fontSize: 13.5 }}>Want to give again? The links are still below.</p>}
+                </div>
+              ) : (
+                <p style={{ margin: '0 0 18px', fontSize: 14.5, lineHeight: 1.6, color: 'var(--fg)' }}>Lull is free and stays that way — no accounts, no tracking, your files never leave your device. If it’s earned you some quiet reading time, a small gift keeps it going.</p>
+              )}
+
+              {SUPPORT_LINKS.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, margin: '18px 0 6px' }}>
+                  {SUPPORT_LINKS.map((l) => (
+                    <a key={l.key} href={SUPPORT[l.key]} target="_blank" rel="noopener noreferrer" style={{ height: 44, padding: '0 18px', borderRadius: 999, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', fontSize: 14, fontWeight: 500, border: l.primary ? 'none' : '1px solid var(--border)', background: l.primary ? 'var(--fg)' : 'transparent', color: l.primary ? 'var(--bg)' : 'var(--fg)' }}>{l.label}</a>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ padding: 14, background: 'var(--bg)', border: '1px dashed var(--border)', borderRadius: 12, fontSize: 13, color: 'var(--fg-soft)', lineHeight: 1.55, margin: '4px 0' }}>No donation links are set yet. Add your Buy Me a Coffee / Ko-fi / GitHub Sponsors links in <code style={{ fontFamily: 'ui-monospace,Menlo,monospace' }}>src/support.js</code> — see <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>MONETIZATION.md</strong>.</div>
+              )}
+
+              <div style={{ marginTop: 20, paddingTop: 18, borderTop: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 12, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 10 }}>{supporter ? 'Unlocked perks' : 'Already supported? Unlock the extras'}</div>
+                {supporter ? (
+                  <div style={{ fontSize: 13.5, color: 'var(--fg-soft)' }}>{BONUS_THEMES.length} bonus reading themes — {BONUS_THEMES.map((t) => t[0].toUpperCase() + t.slice(1)).join(', ')}.</div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input value={supportCode} onChange={(e) => { setSupportCode(e.target.value); setCodeError(false); }} onKeyDown={(e) => { if (e.key === 'Enter') redeemCode(); }} placeholder="Supporter code" style={{ flex: 1, height: 42, padding: '0 14px', border: `1px solid ${codeError ? 'var(--accent)' : 'var(--border)'}`, borderRadius: 10, background: 'var(--bg)', color: 'var(--fg)', fontSize: 14, fontFamily: 'inherit' }} />
+                      <button onClick={redeemCode} style={{ height: 42, padding: '0 18px', borderRadius: 10, border: 'none', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>Unlock</button>
+                    </div>
+                    <div style={{ marginTop: 8, fontSize: 12.5, color: codeError ? 'var(--accent)' : 'var(--fg-soft)', lineHeight: 1.5 }}>{codeError ? 'That code isn’t recognized.' : 'Unlocks ' + BONUS_THEMES.length + ' bonus themes. You’ll find your code on the thank-you page after giving.'}</div>
+                  </>
+                )}
               </div>
             </div>
           </div>
