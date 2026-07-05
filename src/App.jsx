@@ -9,7 +9,7 @@ import {
   slug,
 } from './lib/markdown.js';
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
-import { parseEpub } from './lib/epub.js';
+import { openEpub, chapterText, loadChapter } from './lib/epub.js';
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
 
 const THEMES = {
@@ -40,7 +40,10 @@ export default function App() {
   const [blogPosts, setBlogPosts] = useState([]);
   const [blogsLoaded, setBlogsLoaded] = useState(false);
   const [blogContent, setBlogContent] = useState({}); // id -> raw markdown (cache)
-  const [epubCache, setEpubCache] = useState({}); // id -> { html, imageUrls } (session cache)
+  const [chapterIdx, setChapterIdx] = useState(0);   // current EPUB chapter
+  const [epubDoc, setEpubDoc] = useState(null);      // { id, labels:[], count } for the open book
+  const [bookLoading, setBookLoading] = useState(false); // unzipping/opening a book
+  const [chapterLoading, setChapterLoading] = useState(false);
   const [progress, setProgress] = useState(() => load('mdreader.progress', {}) || {});
   const [theme, setTheme] = useState(prefs0.theme || 'sepia');
   const [fontSize, setFontSize] = useState(prefs0.fontSize || 19);
@@ -85,6 +88,13 @@ export default function App() {
   const highlightsRef = useRef(highlights);
   useEffect(() => { highlightsRef.current = highlights; }, [highlights]);
   const voiceRef = useRef({ chunks: [], idx: 0, on: false });
+  // Current EPUB session (one book at a time to bound memory).
+  const epubRef = useRef(null);           // { id, spine, files, opfPath }
+  const chapterCacheRef = useRef({});     // idx -> html (parsed chapters)
+  const imageUrlsRef = useRef([]);        // blob URLs to revoke on leaving the book
+  const chapterIdxRef = useRef(0);
+  useEffect(() => { chapterIdxRef.current = chapterIdx; }, [chapterIdx]);
+  const chapterRenderRef = useRef(null);
 
   const allPosts = useMemo(() => [...blogPosts, ...userPosts], [blogPosts, userPosts]);
   const findPost = (id) => allPosts.find((p) => p.id === id) || null;
@@ -154,26 +164,18 @@ export default function App() {
   useEffect(() => { save('mdreader.highlights', highlights); }, [highlights]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
 
-  // ---- reader: fetch (if needed) + progressively render + restore scroll ----
+  // ---- reader (markdown / blog): fetch if needed + progressively render ----
   useEffect(() => {
     if (view !== 'reader') return;
     const el = articleRef.current, sc = scrollRef.current;
     const post = findPost(currentId);
-    if (!el || !post) return;
+    if (!el || !post || post.format === 'epub') return; // EPUBs handled below
 
-    const isEpub = post.format === 'epub';
-    const content = isEpub
-      ? (epubCache[post.id] ? epubCache[post.id].html : null)
-      : (post.content != null ? post.content : blogContent[post.id]);
+    const content = post.content != null ? post.content : blogContent[post.id];
 
-    // Not loaded yet → fetch/parse, then this effect re-runs when the cache updates.
+    // Not loaded yet → fetch, then this effect re-runs when blogContent updates.
     if (content == null) {
       el.innerHTML = '<p style="color:var(--fg-soft)">Loading…</p>';
-      if (isEpub) {
-        let alive = true;
-        loadEpub(post.id).catch(() => { if (alive && el) el.innerHTML = '<p style="color:var(--fg-soft)">This book could not be opened.</p>'; });
-        return () => { alive = false; };
-      }
       if (post.source === 'blog' && post.url) {
         const ctrl = new AbortController();
         fetchBlogContent(post.url, ctrl.signal)
@@ -184,10 +186,9 @@ export default function App() {
       return;
     }
 
-    // Progressive render.
     const ctrl = new AbortController();
     const savedPct = (progressRef.current[post.id] && progressRef.current[post.id].scroll) || 0;
-    let userTook = savedPct <= 0.001; // nothing to restore → let the reader stay at top
+    let userTook = savedPct <= 0.001;
     const markUser = () => { userTook = true; };
     if (sc) USER_SCROLL_EVENTS.forEach((ev) => sc.addEventListener(ev, markUser, { passive: true }));
 
@@ -200,12 +201,11 @@ export default function App() {
     const anchor = () => {
       if (userTook || !sc) return;
       const max = sc.scrollHeight - sc.clientHeight;
-      if (max > 0) sc.scrollTop = savedPct * max; // keep near saved position as content streams in
+      if (max > 0) sc.scrollTop = savedPct * max;
     };
-
     const applyHl = () => { const hs = highlightsRef.current[post.id] || []; if (hs.length) applyHighlights(el, hs); };
     setActiveId(null);
-    progressiveRender(el, content, { html: isEpub, onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
+    progressiveRender(el, content, { onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
       if (r.aborted) return;
       applyHl();
       if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
@@ -217,25 +217,81 @@ export default function App() {
       if (sc) USER_SCROLL_EVENTS.forEach((ev) => sc.removeEventListener(ev, markUser));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, currentId, blogContent, epubCache]);
+  }, [view, currentId, blogContent]);
+
+  // ---- reader (EPUB): open the book, then render the current chapter lazily ----
+  useEffect(() => {
+    if (view !== 'reader') return;
+    const post = findPost(currentId);
+    if (!post || post.format !== 'epub') return;
+    const el = articleRef.current, sc = scrollRef.current;
+    if (!el) return;
+    let cancelled = false;
+
+    (async () => {
+      // Ensure this book's session is open (structure only — bytes kept for lazy chapters).
+      if (!epubRef.current || epubRef.current.id !== post.id) {
+        freeEpubSession();
+        setBookLoading(true);
+        el.innerHTML = '';
+        // Let the spinner paint before any synchronous decompression work.
+        await new Promise((r) => setTimeout(r, 0));
+        if (cancelled) return;
+        try {
+          const blob = await idbGetBlob(post.id);
+          if (!blob) throw new Error('missing');
+          const u8 = new Uint8Array(await blob.arrayBuffer());
+          const book = openEpub(u8);
+          if (cancelled) return;
+          epubRef.current = { id: post.id, u8, spine: book.spine };
+          chapterCacheRef.current = {};
+          imageUrlsRef.current = [];
+          setEpubDoc({ id: post.id, labels: book.spine.map((s) => s.label), count: book.spine.length });
+        } catch {
+          if (!cancelled) { setBookLoading(false); el.innerHTML = '<p style="color:var(--fg-soft)">This book could not be opened.</p>'; }
+          return;
+        }
+        setBookLoading(false);
+      }
+      if (cancelled) return;
+      renderChapterNow(post.id, chapterIdxRef.current);
+    })();
+
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, currentId, chapterIdx]);
 
   const onScroll = (e) => {
     const sc = e.currentTarget;
     if (popover) setPopover(null); // its anchor rect goes stale as content moves
     const max = sc.scrollHeight - sc.clientHeight;
     const pct = max > 0 ? Math.min(1, sc.scrollTop / max) : 0;
+    setScrollPct(pct);
+    const curPost = findPost(currentId);
+    if (curPost && curPost.format === 'epub') {
+      const ch = chapterIdxRef.current;
+      const done = ch >= (epubDoc ? epubDoc.count - 1 : 0) && pct >= 0.985;
+      setProgress((prev) => ({ ...prev, [currentId]: { chapter: ch, scroll: pct, done, lastRead: Date.now() } }));
+      return;
+    }
     let active = activeId;
     const y = sc.scrollTop + 90;
     const hs = headingsRef.current;
     for (let i = 0; i < hs.length; i++) if (hs[i].offsetTop <= y) active = hs[i].id;
-    setScrollPct(pct);
     setActiveId(active);
     const done = pct >= 0.985;
     setProgress((prev) => ({ ...prev, [currentId]: { scroll: pct, done, lastRead: Date.now() } }));
   };
 
   // ---- nav ----
-  const openPost = (id) => { stopVoice(); setPopover(null); setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false); };
+  const openPost = (id) => {
+    stopVoice(); setPopover(null);
+    if (epubRef.current && epubRef.current.id !== id) freeEpubSession();
+    const p = findPost(id);
+    const savedCh = (progressRef.current[id] && progressRef.current[id].chapter) || 0;
+    setChapterIdx(p && p.format === 'epub' ? savedCh : 0);
+    setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false);
+  };
 
   const onReaderTap = (e) => {
     // Tapping an existing highlight → actions (remove / copy / look up).
@@ -292,7 +348,9 @@ export default function App() {
     const art = articleRef.current;
     if (!popover || !popover.off || !art) { setPopover(null); return; }
     const id = 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const curPost = findPost(currentId);
     const h = { id, start: popover.off.start, end: popover.off.end, text: popover.text };
+    if (curPost && curPost.format === 'epub') h.chapter = chapterIdxRef.current;
     setHighlights((prev) => ({ ...prev, [currentId]: [...(prev[currentId] || []), h] }));
     applyHighlights(art, [h]);
     const sel = window.getSelection(); if (sel) sel.removeAllRanges();
@@ -335,15 +393,34 @@ export default function App() {
   // ---- voice / read-aloud ----
   const stopVoice = () => {
     voiceRef.current.on = false;
+    voiceRef.current.pendingResume = false;
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     const art = articleRef.current;
     if (art) art.querySelectorAll('.speaking').forEach((e) => e.classList.remove('speaking'));
     setSpeaking(false);
   };
+  const buildVoiceChunks = () => {
+    const art = articleRef.current;
+    if (!art) return [];
+    return Array.from(art.querySelectorAll('p, li, h1, h2, h3, blockquote, td'))
+      .filter((el) => el.textContent.trim() && !el.closest('.markdown-alert-title'))
+      .map((el) => ({ el, text: el.textContent.trim() }));
+  };
   const speakFrom = (i) => {
     const v = voiceRef.current;
     const sc = scrollRef.current;
-    if (!v.on || i >= v.chunks.length) { stopVoice(); return; }
+    if (!v.on) { stopVoice(); return; }
+    if (i >= v.chunks.length) {
+      // End of chapter: in an EPUB, roll on to the next chapter automatically.
+      const sess = epubRef.current;
+      if (sess && chapterIdxRef.current < sess.spine.length - 1) {
+        voiceRef.current.pendingResume = true;
+        goChapter(chapterIdxRef.current + 1);
+        return;
+      }
+      stopVoice();
+      return;
+    }
     v.idx = i;
     const { el, text } = v.chunks[i];
     const art = articleRef.current;
@@ -355,6 +432,15 @@ export default function App() {
     u.onerror = () => { if (voiceRef.current.on) speakFrom(i + 1); };
     window.speechSynthesis.speak(u);
   };
+  const startVoiceFrom = (startIdx) => {
+    const chunks = buildVoiceChunks();
+    if (!chunks.length) { stopVoice(); return; }
+    const idx = Math.max(0, Math.min(startIdx, chunks.length - 1));
+    voiceRef.current = { chunks, idx, on: true, pendingResume: false };
+    setSpeaking(true);
+    window.speechSynthesis.cancel();
+    speakFrom(idx);
+  };
   const startVoice = () => {
     const art = articleRef.current, sc = scrollRef.current;
     if (!art) return;
@@ -362,21 +448,16 @@ export default function App() {
       showNotice('Read-aloud isn’t supported in this browser.');
       return;
     }
-    const blocks = Array.from(art.querySelectorAll('p, li, h1, h2, h3, blockquote, td'))
-      .filter((el) => el.textContent.trim() && !el.closest('.markdown-alert-title'));
-    const chunks = blocks.map((el) => ({ el, text: el.textContent.trim() }));
+    const chunks = buildVoiceChunks();
     if (!chunks.length) return;
     // Resume from what's on screen: first block at/below the current scroll top.
     const top = (sc ? sc.scrollTop : 0) + 8;
     let startIdx = chunks.findIndex((c) => c.el.offsetTop >= top);
     if (startIdx < 0) startIdx = 0;
-    voiceRef.current = { chunks, idx: startIdx, on: true };
-    setSpeaking(true);
-    window.speechSynthesis.cancel();
-    speakFrom(startIdx);
+    startVoiceFrom(startIdx);
   };
   const toggleVoice = () => { if (speaking) stopVoice(); else startVoice(); };
-  const openLibrary = () => { stopVoice(); setPopover(null); save('mdreader.progress', progressRef.current); setView('library'); setShowToc(false); setShowSettings(false); };
+  const openLibrary = () => { stopVoice(); setPopover(null); freeEpubSession(); setEpubDoc(null); save('mdreader.progress', progressRef.current); setView('library'); setShowToc(false); setShowSettings(false); };
   const cycleTheme = () => setTheme((t) => THEME_ORDER[(THEME_ORDER.indexOf(t) + 1) % THEME_ORDER.length]);
   const incFont = () => setFontSize((f) => Math.min(26, f + 1));
   const decFont = () => setFontSize((f) => Math.max(15, f - 1));
@@ -439,23 +520,90 @@ export default function App() {
   };
   const looksLikeEpub = (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip';
   const looksLikeText = (f) => /\.(md|markdown|txt|text)$/i.test(f.name) || (f.type || '').startsWith('text');
-  // Store the raw .epub in IndexedDB (books are too big for localStorage) and
-  // keep small metadata as the post; parse full content lazily on open.
+  // Free the current book's decompressed files and image blob URLs.
+  const freeEpubSession = () => {
+    imageUrlsRef.current.forEach((u) => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } });
+    imageUrlsRef.current = [];
+    chapterCacheRef.current = {};
+    epubRef.current = null;
+    if (chapterRenderRef.current) { chapterRenderRef.current.abort(); chapterRenderRef.current = null; }
+  };
+  // Render one chapter of the open book into the reader (lazy: parse on demand).
+  const renderChapterNow = (id, idx) => {
+    const sess = epubRef.current;
+    const el = articleRef.current, sc = scrollRef.current;
+    if (!sess || sess.id !== id || !el) return;
+    const clamp = Math.max(0, Math.min(idx, sess.spine.length - 1));
+    if (chapterRenderRef.current) chapterRenderRef.current.abort();
+    const ctrl = new AbortController();
+    chapterRenderRef.current = ctrl;
+    setChapterLoading(true);
+
+    let html = chapterCacheRef.current[clamp];
+    if (html == null) {
+      const parsed = loadChapter(sess.u8, sess.spine[clamp].path);
+      html = parsed.html || '<p style="color:var(--fg-soft)">(This section has no text.)</p>';
+      chapterCacheRef.current[clamp] = html;
+      if (parsed.imageUrls.length) imageUrlsRef.current.push(...parsed.imageUrls);
+    }
+
+    const savedPr = progressRef.current[id] || {};
+    const savedPct = (savedPr.chapter || 0) === clamp ? (savedPr.scroll || 0) : 0;
+    let userTook = savedPct <= 0.001;
+    const markUser = () => { userTook = true; };
+    if (sc) { sc.scrollTop = 0; USER_SCROLL_EVENTS.forEach((ev) => sc.addEventListener(ev, markUser, { passive: true })); }
+    const cleanupUser = () => { if (sc) USER_SCROLL_EVENTS.forEach((ev) => sc.removeEventListener(ev, markUser)); };
+
+    const anchor = () => { if (userTook || !sc) return; const max = sc.scrollHeight - sc.clientHeight; if (max > 0) sc.scrollTop = savedPct * max; };
+    const applyHl = () => {
+      const hs = (highlightsRef.current[id] || []).filter((h) => (h.chapter || 0) === clamp);
+      if (hs.length) applyHighlights(el, hs);
+    };
+
+    setScrollPct(savedPct);
+    setActiveId(null);
+    progressiveRender(el, html, { html: true, onBatch: () => { anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
+      cleanupUser();
+      if (r.aborted) return;
+      applyHl();
+      if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
+      setChapterLoading(false);
+      if (voiceRef.current.pendingResume) { voiceRef.current.pendingResume = false; startVoiceFrom(0); }
+    });
+  };
+  const goChapter = (idx) => {
+    const sess = epubRef.current;
+    if (!sess) return;
+    const clamp = Math.max(0, Math.min(idx, sess.spine.length - 1));
+    if (clamp === chapterIdxRef.current) return;
+    if (voiceRef.current.on && !voiceRef.current.pendingResume) stopVoice(); // manual nav stops read-aloud
+    setPopover(null);
+    setShowToc(false);
+    setChapterIdx(clamp); // → EPUB effect re-runs → renderChapterNow
+  };
+
   const ingestEpub = async (file) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     setNotice('Opening book…');
+    // Let the notice paint before the synchronous decompression.
+    await new Promise((r) => setTimeout(r, 0));
     try {
       const u8 = new Uint8Array(await file.arrayBuffer());
-      const parsed = await parseEpub(u8); // async unzip — doesn't block the UI
+      const book = openEpub(u8); // structure only (bytes kept for lazy chapters)
       const id = uid();
       await idbPutBlob(id, file);
-      setEpubCache((m) => ({ ...m, [id]: { html: parsed.html, imageUrls: parsed.imageUrls } })); // parse once
+      const firstText = book.spine[0] ? chapterText(u8, book.spine[0].path) : '';
+      // Prime the session so the first chapter opens without re-reading the zip.
+      freeEpubSession();
+      epubRef.current = { id, u8, spine: book.spine };
+      setEpubDoc({ id, labels: book.spine.map((s) => s.label), count: book.spine.length });
       const post = {
         id, source: 'user', format: 'epub',
-        title: parsed.title || file.name.replace(/\.epub$/i, ''),
-        author: parsed.author || '',
-        excerpt: parsed.excerpt || (parsed.author ? 'by ' + parsed.author : ''),
-        readTimeMin: parsed.readTime || 0,
+        title: book.title || file.name.replace(/\.epub$/i, ''),
+        author: book.author || '',
+        excerpt: firstText.replace(/\s+/g, ' ').trim().slice(0, 180) || (book.author ? 'by ' + book.author : ''),
+        readTimeMin: 0, // unknown up front (lazy); shown as the book is read
+        chapters: book.spine.length,
         createdAt: Date.now(),
       };
       setNotice(null);
@@ -465,14 +613,6 @@ export default function App() {
     } catch (e) {
       showNotice('Could not read this EPUB file.');
     }
-  };
-  // Load + parse an EPUB from IndexedDB into the session cache (after a reload).
-  const loadEpub = async (id) => {
-    const blob = await idbGetBlob(id);
-    if (!blob) throw new Error('missing');
-    const u8 = new Uint8Array(await blob.arrayBuffer());
-    const { html, imageUrls } = await parseEpub(u8);
-    setEpubCache((m) => ({ ...m, [id]: { html, imageUrls } }));
   };
   const ingestFile = (f) => {
     if (!f) return;
@@ -524,10 +664,7 @@ export default function App() {
     const post = userPosts.find((p) => p.id === id);
     if (post && post.format === 'epub') {
       idbDeleteBlob(id).catch(() => {});
-      setEpubCache((m) => {
-        if (m[id]) (m[id].imageUrls || []).forEach((u) => URL.revokeObjectURL(u));
-        const n = { ...m }; delete n[id]; return n;
-      });
+      if (epubRef.current && epubRef.current.id === id) freeEpubSession();
     }
     setUserPosts((prev) => prev.filter((p) => p.id !== id));
     setProgress((prev) => { const n = { ...prev }; delete n[id]; return n; });
@@ -563,11 +700,20 @@ export default function App() {
     .map(({ p }) => {
       const pr = progress[p.id] || {};
       const rt = postReadTime(p);
-      const pct = pr.scroll || 0;
+      // EPUB progress spans chapters; markdown/blog is a single scroll.
+      const pct = p.format === 'epub'
+        ? Math.min(1, ((pr.chapter || 0) + (pr.scroll || 0)) / Math.max(1, p.chapters || 1))
+        : (pr.scroll || 0);
       const done = !!pr.done;
       const started = pct > 0.01 && !done;
       let meta;
-      if (done) meta = rt + ' min · read';
+      if (p.format === 'epub') {
+        const n = p.chapters || 0;
+        const chLabel = n ? n + ' chapter' + (n === 1 ? '' : 's') : 'Book';
+        if (done) meta = chLabel + ' · read';
+        else if (started) meta = 'Resume · Chapter ' + ((pr.chapter || 0) + 1) + ' of ' + (n || '…');
+        else meta = chLabel;
+      } else if (done) meta = rt + ' min · read';
       else if (started) meta = 'Resume · ' + Math.max(1, Math.ceil(rt * (1 - pct))) + ' min left';
       else meta = rt + ' min read';
       return { id: p.id, title: p.title, excerpt: postExcerpt(p), sourceLabel: sourceLabel(p), meta, pctStr: Math.round(pct * 100) + '%', done, isUser: p.source === 'user' };
@@ -586,6 +732,8 @@ export default function App() {
   }
   const clock = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const showDock = isWide && tocDocked;
+  const isEpubReader = !!(cur && cur.format === 'epub');
+  const chapterCount = epubDoc ? epubDoc.count : 0;
 
   const rootStyle = { ...THEMES[theme], '--reader-fs': fontSize + 'px', '--reader-w': lineWidth + 'ch', height: '100dvh', minHeight: '100%', background: 'var(--bg)' };
 
@@ -694,21 +842,23 @@ export default function App() {
         {/* ============ READER ============ */}
         {view === 'reader' && (
           <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ height: 3, background: 'transparent', flexShrink: 0, position: 'relative', zIndex: 5 }}><div style={{ height: '100%', width: Math.round(scrollPct * 100) + '%', background: 'var(--accent)', transition: 'width .15s ease' }} /></div>
+            {(bookLoading || chapterLoading)
+              ? <div className="mdr-loadbar" style={{ height: 3, flexShrink: 0, background: 'var(--border)', zIndex: 5 }} />
+              : <div style={{ height: 3, background: 'transparent', flexShrink: 0, position: 'relative', zIndex: 5 }}><div style={{ height: '100%', width: Math.round(scrollPct * 100) + '%', background: 'var(--accent)', transition: 'width .15s ease' }} /></div>}
 
             {!immersive && (
               <header style={{ flexShrink: 0, height: 54, display: 'flex', alignItems: 'center', gap: 4, padding: '0 clamp(12px,3vw,20px)', borderBottom: '1px solid var(--border)', position: 'relative', zIndex: 4 }}>
                 <button onClick={openLibrary} title="Library" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 19 }}>←</button>
                 <div style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 13, color: 'var(--fg-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 8px' }}>{cur ? cur.title : ''}</div>
                 <button onClick={toggleVoice} title={speaking ? 'Stop reading aloud' : 'Read aloud'} style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: speaking ? 'var(--bg)' : 'transparent', color: speaking ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontSize: 15 }}>{speaking ? '◼' : '▶'}</button>
-                <button onClick={saveToDisk} title="Save .md to disk" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
+                <button onClick={saveToDisk} title="Save to disk" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>↓</button>
                 <button onClick={toggleFullscreen} title={isFs ? 'Exit fullscreen' : 'Fullscreen'} style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 16 }}>{isFs ? '⤡' : '⤢'}</button>
                 <button onClick={() => { setShowSettings((s) => !s); setShowToc(false); }} title="Display" style={{ width: 40, height: 38, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'Newsreader,Georgia,serif', fontSize: 19, fontWeight: 500 }}>Aa</button>
                 <button onClick={toggleContents} title="Contents" style={{ width: 38, height: 38, borderRadius: 9, border: 'none', background: showDock ? 'var(--bg)' : 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 17 }}>☰</button>
               </header>
             )}
 
-            <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+            <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
               {/* docked table of contents (desktop) */}
               {showDock && (
                 <aside className="mdr-scroll" style={{ width: 280, flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '22px 14px' }}>
@@ -716,7 +866,13 @@ export default function App() {
                     <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Contents</div>
                     <button onClick={() => setTocDocked(false)} title="Hide contents" style={{ width: 26, height: 26, borderRadius: 7, border: 'none', background: 'transparent', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16 }}>⇤</button>
                   </div>
-                  {toc.length > 0 ? (
+                  {isEpubReader && epubDoc ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {epubDoc.labels.map((lbl, i) => (
+                        <button key={i} onClick={() => goChapter(i)} style={{ textAlign: 'left', border: 'none', background: chapterIdx === i ? 'var(--bg)' : 'transparent', cursor: 'pointer', fontSize: 13.5, lineHeight: 1.35, padding: '6px 8px', borderRadius: 7, color: chapterIdx === i ? 'var(--fg)' : 'var(--fg-soft)', fontWeight: chapterIdx === i ? 600 : 400 }}>{lbl}</button>
+                      ))}
+                    </div>
+                  ) : toc.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                       {toc.map((h) => (
                         <button key={h.id} onClick={() => jumpTo(h.id)} style={{ textAlign: 'left', border: 'none', background: activeId === h.id ? 'var(--bg)' : 'transparent', cursor: 'pointer', fontSize: 13.5, lineHeight: 1.35, padding: '6px 8px', borderRadius: 7, paddingLeft: (h.level - 1) * 12 + 8, color: activeId === h.id ? 'var(--fg)' : 'var(--fg-soft)', fontWeight: activeId === h.id ? 600 : 400 }}>{h.text}</button>
@@ -728,6 +884,13 @@ export default function App() {
                 </aside>
               )}
 
+              {bookLoading && (
+                <div style={{ position: 'absolute', inset: 0, zIndex: 10, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, background: 'var(--bg)' }}>
+                  <div className="mdr-spinner" />
+                  <div style={{ fontSize: 14, color: 'var(--fg-soft)' }}>Opening book…</div>
+                </div>
+              )}
+
               <div className="mdr-scroll" ref={scrollRef} onScroll={onScroll} onClick={onReaderTap} onMouseUp={onSelectionEnd} onTouchEnd={onSelectionEnd} style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
                 <div style={{ maxWidth: 'var(--reader-w,66ch)', margin: '0 auto', padding: 'clamp(40px,7vw,88px) clamp(22px,6vw,32px) 40vh' }}>
                   <div style={{ fontSize: 12, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600, marginBottom: 18 }}>{cur ? sourceLabel(cur) : ''}</div>
@@ -737,9 +900,21 @@ export default function App() {
             </div>
 
             {!immersive && (
-              <div style={{ flexShrink: 0, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, borderTop: '1px solid var(--border)', fontSize: 12, letterSpacing: '.02em', color: 'var(--fg-soft)' }}>
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{clock}</span>
-                {minLeftLabel && <><span style={{ opacity: .5 }}>·</span><span>{minLeftLabel}</span></>}
+              <div style={{ flexShrink: 0, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, borderTop: '1px solid var(--border)', fontSize: 12, letterSpacing: '.02em', color: 'var(--fg-soft)' }}>
+                {isEpubReader ? (
+                  <>
+                    <button onClick={() => goChapter(chapterIdx - 1)} disabled={chapterIdx <= 0} title="Previous chapter" style={{ border: 'none', background: 'transparent', color: chapterIdx <= 0 ? 'var(--border)' : 'var(--fg)', cursor: chapterIdx <= 0 ? 'default' : 'pointer', fontSize: 15, padding: '0 4px' }}>‹</button>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{clock}</span>
+                    <span style={{ opacity: .5 }}>·</span>
+                    <span>Chapter {chapterIdx + 1} of {chapterCount || '…'}</span>
+                    <button onClick={() => goChapter(chapterIdx + 1)} disabled={chapterCount ? chapterIdx >= chapterCount - 1 : true} title="Next chapter" style={{ border: 'none', background: 'transparent', color: (chapterCount && chapterIdx < chapterCount - 1) ? 'var(--fg)' : 'var(--border)', cursor: (chapterCount && chapterIdx < chapterCount - 1) ? 'pointer' : 'default', fontSize: 15, padding: '0 4px' }}>›</button>
+                  </>
+                ) : (
+                  <>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{clock}</span>
+                    {minLeftLabel && <><span style={{ opacity: .5 }}>·</span><span>{minLeftLabel}</span></>}
+                  </>
+                )}
               </div>
             )}
 
@@ -773,7 +948,13 @@ export default function App() {
                     <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Contents</div>
                     <button onClick={() => setShowToc(false)} style={{ width: 30, height: 30, borderRadius: 8, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 18 }}>×</button>
                   </div>
-                  {toc.length > 0 ? (
+                  {isEpubReader && epubDoc ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {epubDoc.labels.map((lbl, i) => (
+                        <button key={i} onClick={() => goChapter(i)} style={{ textAlign: 'left', border: 'none', background: chapterIdx === i ? 'var(--bg)' : 'transparent', cursor: 'pointer', fontSize: 14, lineHeight: 1.35, padding: '7px 10px', borderRadius: 8, color: chapterIdx === i ? 'var(--fg)' : 'var(--fg-soft)', fontWeight: chapterIdx === i ? 600 : 400 }}>{lbl}</button>
+                      ))}
+                    </div>
+                  ) : toc.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                       {toc.map((h) => (
                         <button key={h.id} onClick={() => jumpTo(h.id)} style={{ textAlign: 'left', border: 'none', background: activeId === h.id ? 'var(--bg)' : 'transparent', cursor: 'pointer', fontSize: 14, lineHeight: 1.35, padding: '7px 10px', borderRadius: 8, paddingLeft: (h.level - 1) * 14 + 10, color: activeId === h.id ? 'var(--fg)' : 'var(--fg-soft)', fontWeight: activeId === h.id ? 600 : 400 }}>{h.text}</button>

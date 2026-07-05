@@ -13,9 +13,11 @@ Two sources:
 
 ### EPUB
 
-Open a `.epub` like any other file. Lull unzips it, reads the package (title, author, reading order) and renders the chapters through the same pipeline in **reader mode** — the book's own CSS is dropped so it takes on Lull's typography, theme, text size and line width. Chapter headings feed the table of contents; highlighting and read-aloud work the same as anywhere. **Save** hands back the original `.epub`. (Highlights are stored locally and reappear on reopen; the `==…==` export applies to markdown, not EPUB.)
+Open a `.epub` like any other file and read it **a chapter at a time**. Lull reads the package (title, author, reading order) and the book's own table of contents, then renders each chapter through the same pipeline in **reader mode** — the book's CSS is dropped so it takes on Lull's typography, theme, text size and line width. The contents list is the book's chapters; **‹ ›** (and the TOC) move between them. Highlighting and read-aloud work per chapter (read-aloud rolls on to the next chapter automatically); **Save** hands back the original `.epub`. Your place — chapter and scroll position — is remembered.
 
-Large books are handled: the unzip runs **off the main thread** (a worker) so the UI never freezes, fonts/CSS/media are skipped during decompression (a book's embedded fonts are often several MB of dead weight in reader mode), and each book is parsed once and cached for the session. A 3 MB book reopens from IndexedDB in ~100 ms.
+Large books stay fast because loading is **lazy**: the raw `.epub` is kept compressed in IndexedDB, opening only decompresses the tiny structure files, and reading a chapter only decompresses *that* chapter (and its images). Fonts/CSS/media are never decompressed. A 20-chapter, multi-MB book opens in tens of milliseconds and jumping to any chapter is just as quick. Whenever something does take a moment, a spinner / loading bar shows so it never looks hung.
+
+(Highlights are stored locally per chapter and reappear on reopen; the `==…==` export applies to markdown, not EPUB.)
 
 ## Reading
 

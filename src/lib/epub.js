@@ -1,28 +1,25 @@
-// Minimal EPUB reader. Unzips the book off the main thread, reads the OPF
-// package for metadata and the spine (reading order), then concatenates each
-// chapter's body into one HTML string for the reader — stripping the book's own
-// CSS/scripts so it takes on Lull's reader typography. Images become blob URLs.
+// EPUB reader with lazy, per-chapter decompression. `openEpub` inflates only
+// the tiny structure files (container + package + nav) and keeps the compressed
+// bytes; `loadChapter` inflates just one chapter (and its images) on demand.
+// So opening a 5 MB book only decompresses a few KB, and reading a chapter only
+// touches that chapter — memory and work stay bounded no matter the book size.
+// Chapters render in reader mode: the book's own CSS/scripts are dropped.
 
-import { unzip, strFromU8 } from 'fflate';
+import { unzipSync, strFromU8 } from 'fflate';
 
 const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', bmp: 'image/bmp' };
-// We render in reader mode, so fonts/CSS/media are dead weight — don't spend
-// time (or memory) decompressing them. Big books often ship multi-MB fonts.
 const SKIP_RE = /\.(ttf|otf|woff2?|eot|css|mp3|mp4|m4a|aac|ogg|oga|wav|webm|mov)$/i;
 
-// Async unzip: fflate decompresses entries in a worker, keeping large books
-// from blocking the UI. The filter skips files we never use.
-function unzipAsync(u8) {
-  return new Promise((resolve, reject) => {
-    unzip(u8, { filter: (f) => !SKIP_RE.test(f.name) }, (err, files) => (err ? reject(err) : resolve(files)));
-  });
+// Inflate only the entries matching `pred` (by name). fflate reads the zip's
+// central directory but decompresses nothing else.
+function inflate(u8, pred) {
+  return unzipSync(u8, { filter: (f) => !SKIP_RE.test(f.name) && pred(f.name) });
 }
 
 function parseXml(str, type = 'application/xml') {
   return new DOMParser().parseFromString(str, type);
 }
 
-// Resolve a relative href against the directory of the referring file.
 function resolvePath(fromFile, rel) {
   const dir = fromFile.includes('/') ? fromFile.slice(0, fromFile.lastIndexOf('/')) : '';
   const stack = dir ? dir.split('/') : [];
@@ -33,7 +30,6 @@ function resolvePath(fromFile, rel) {
   return stack.join('/');
 }
 
-// Text of the first Dublin Core element with the given local name (dc:title…).
 function dcText(metaEl, name) {
   if (!metaEl) return '';
   for (const el of metaEl.getElementsByTagName('*')) {
@@ -42,68 +38,107 @@ function dcText(metaEl, name) {
   return '';
 }
 
-function readOpf(files) {
-  const container = files['META-INF/container.xml'];
+function readToc(files, navPath, ncxPath) {
+  const map = {};
+  try {
+    if (navPath && files[navPath]) {
+      const doc = parseXml(strFromU8(files[navPath]), 'text/html');
+      const navs = [...doc.querySelectorAll('nav')];
+      const nav = navs.find((n) => (n.getAttribute('epub:type') || n.getAttribute('type')) === 'toc') || navs[0];
+      if (nav) nav.querySelectorAll('a[href]').forEach((a) => {
+        const p = resolvePath(navPath, a.getAttribute('href').split('#')[0]);
+        if (!(p in map)) map[p] = (a.textContent || '').replace(/\s+/g, ' ').trim();
+      });
+    } else if (ncxPath && files[ncxPath]) {
+      const doc = parseXml(strFromU8(files[ncxPath]));
+      doc.querySelectorAll('navPoint').forEach((np) => {
+        const label = (np.querySelector('navLabel > text') || {}).textContent || '';
+        const content = np.querySelector('content');
+        const src = content && content.getAttribute('src');
+        if (src) { const p = resolvePath(ncxPath, src.split('#')[0]); if (!(p in map)) map[p] = label.replace(/\s+/g, ' ').trim(); }
+      });
+    }
+  } catch { /* labels are best-effort */ }
+  return map;
+}
+
+// Open a book: inflate just the structure. Returns metadata + spine; the caller
+// keeps the compressed `u8` and passes it back to loadChapter/chapterText.
+export function openEpub(u8) {
+  const p1 = inflate(u8, (n) => n === 'META-INF/container.xml' || /\.opf$/i.test(n));
+  const container = p1['META-INF/container.xml'];
   if (!container) throw new Error('not an EPUB (no container.xml)');
   const rootfile = parseXml(strFromU8(container)).querySelector('rootfile');
   const opfPath = rootfile && rootfile.getAttribute('full-path');
-  if (!opfPath || !files[opfPath]) throw new Error('EPUB package file missing');
-  const opf = parseXml(strFromU8(files[opfPath]));
+  if (!opfPath || !p1[opfPath]) throw new Error('EPUB package file missing');
+  const opf = parseXml(strFromU8(p1[opfPath]));
+
   const manifest = {};
+  let navHref = null;
   opf.querySelectorAll('manifest > item').forEach((it) => {
-    manifest[it.getAttribute('id')] = { href: it.getAttribute('href'), type: it.getAttribute('media-type') || '' };
+    const id = it.getAttribute('id');
+    manifest[id] = { href: it.getAttribute('href'), type: it.getAttribute('media-type') || '' };
+    if (/\bnav\b/.test(it.getAttribute('properties') || '')) navHref = it.getAttribute('href');
   });
-  const spine = [...opf.querySelectorAll('spine > itemref')]
+  const spineEl = opf.querySelector('spine');
+  const ncxId = spineEl && spineEl.getAttribute('toc');
+  const ncxHref = ncxId && manifest[ncxId] ? manifest[ncxId].href : null;
+  const navPath = navHref ? resolvePath(opfPath, navHref) : null;
+  const ncxPath = ncxHref ? resolvePath(opfPath, ncxHref) : null;
+
+  const needToc = [navPath, ncxPath].filter(Boolean);
+  const p2 = needToc.length ? inflate(u8, (n) => needToc.includes(n)) : {};
+  const labels = readToc({ ...p1, ...p2 }, navPath, ncxPath);
+
+  const spinePaths = [...opf.querySelectorAll('spine > itemref')]
     .map((ir) => manifest[ir.getAttribute('idref')])
-    .filter((x) => x && /html|xml/.test(x.type));
+    .filter((x) => x && /html|xml/.test(x.type))
+    .map((x) => resolvePath(opfPath, x.href.split('#')[0]));
+
   const meta = opf.querySelector('metadata');
-  return { opfPath, spine, title: dcText(meta, 'title'), author: dcText(meta, 'creator') };
+  return {
+    title: dcText(meta, 'title'),
+    author: dcText(meta, 'creator'),
+    spine: spinePaths.map((path, i) => ({ path, label: labels[path] || 'Section ' + (i + 1) })),
+  };
 }
 
-// Parse a whole book → { title, author, html, imageUrls, excerpt, readTime }.
-// Caller must revoke imageUrls when done with the book.
-export async function parseEpub(u8) {
-  const files = await unzipAsync(u8);
-  const { opfPath, spine, title, author } = readOpf(files);
+// Plain text of one chapter (excerpt/word-count). Inflates only that chapter.
+export function chapterText(u8, path) {
+  const files = inflate(u8, (n) => n === path);
+  const body = files[path] ? parseXml(strFromU8(files[path]), 'text/html').body : null;
+  return body ? (body.textContent || '') : '';
+}
 
+// Render one chapter → { html, imageUrls }. Inflates the chapter, then only the
+// images it references. Caller revokes imageUrls when leaving the book.
+export function loadChapter(u8, path) {
   const imageUrls = [];
-  const blobUrlFor = (path) => {
-    const bytes = files[path];
-    if (!bytes) return null;
-    const ext = (path.split('.').pop() || '').toLowerCase();
-    const url = URL.createObjectURL(new Blob([bytes], { type: IMG_MIME[ext] || 'application/octet-stream' }));
-    imageUrls.push(url);
-    return url;
-  };
+  const files = inflate(u8, (n) => n === path);
+  const raw = files[path];
+  if (!raw) return { html: '', imageUrls };
+  const body = parseXml(strFromU8(raw), 'text/html').body;
+  if (!body) return { html: '', imageUrls };
+  body.querySelectorAll('script, style, link, meta, title').forEach((n) => n.remove());
+  body.querySelectorAll('[style]').forEach((n) => n.removeAttribute('style'));
 
-  const parts = [];
-  let words = 0;
-  let excerpt = '';
-  for (const item of spine) {
-    const path = resolvePath(opfPath, item.href.split('#')[0]);
-    const raw = files[path];
-    if (!raw) continue;
-    const body = parseXml(strFromU8(raw), 'text/html').body;
-    if (!body) continue;
-    body.querySelectorAll('script, style, link, meta, title').forEach((n) => n.remove());
-    body.querySelectorAll('[style]').forEach((n) => n.removeAttribute('style'));
-    body.querySelectorAll('img, image').forEach((img) => {
-      const s = img.getAttribute('src') || img.getAttribute('xlink:href') || img.getAttribute('href');
-      if (s && !/^(https?:|data:)/.test(s)) {
-        const url = blobUrlFor(resolvePath(path, s.split('#')[0]));
-        if (url) { img.setAttribute('src', url); img.removeAttribute('xlink:href'); img.removeAttribute('href'); }
-      }
-    });
-    const t = body.textContent || '';
-    words += t.split(/\s+/).filter(Boolean).length; // whole-book word count
-    if (excerpt.length < 220) excerpt += ' ' + t;   // light preview from the front
-    parts.push('<section class="epub-ch">' + body.innerHTML + '</section>');
+  const imgEls = [...body.querySelectorAll('img, image')];
+  const wanted = new Map(); // resolved path -> element
+  for (const img of imgEls) {
+    const s = img.getAttribute('src') || img.getAttribute('xlink:href') || img.getAttribute('href');
+    if (s && !/^(https?:|data:)/.test(s)) wanted.set(resolvePath(path, s.split('#')[0]), img);
   }
-
-  return {
-    title, author, imageUrls,
-    html: parts.join('\n'),
-    excerpt: excerpt.replace(/\s+/g, ' ').trim().slice(0, 180),
-    readTime: Math.max(1, Math.round(words / 220)),
-  };
+  if (wanted.size) {
+    const imgFiles = inflate(u8, (n) => wanted.has(n));
+    for (const [p, img] of wanted) {
+      const bytes = imgFiles[p];
+      if (!bytes) continue;
+      const ext = (p.split('.').pop() || '').toLowerCase();
+      const url = URL.createObjectURL(new Blob([bytes], { type: IMG_MIME[ext] || 'application/octet-stream' }));
+      imageUrls.push(url);
+      img.setAttribute('src', url);
+      img.removeAttribute('xlink:href'); img.removeAttribute('href');
+    }
+  }
+  return { html: body.innerHTML, imageUrls };
 }
