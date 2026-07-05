@@ -3,20 +3,125 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Lull — where I left off</title>
-  <meta name="description" content="A quiet markdown reader that picks up where you left off." />
+
+  <!-- Primary SEO -->
+  <title>Lull — Free Markdown, Text & EPUB Reader in Your Browser</title>
+  <meta name="description" content="Lull is a free, distraction-free web reader for Markdown, plain text, and EPUB books. Read in your browser — private, offline-capable, no account — and it picks up right where you left off." />
+  <meta name="keywords" content="markdown reader, epub reader, text reader, online markdown viewer, read epub in browser, free epub reader, .md reader, markdown reader web app, offline reader, distraction-free reader, read markdown online" />
+  <meta name="author" content="Lull" />
+  <link rel="canonical" href="https://lullread.netlify.app/" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+
+  <!-- Icons / PWA -->
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon-180.png" />
   <meta name="theme-color" content="#f4ecd8" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Lull" />
+  <meta name="application-name" content="Lull" />
   <link rel="manifest" href="./manifest.webmanifest" />
+
+  <!-- Open Graph / social -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Lull" />
+  <meta property="og:title" content="Lull — Free Markdown, Text & EPUB Reader" />
+  <meta property="og:description" content="A quiet, distraction-free web reader for Markdown, text, and EPUB books. Private, offline, no account — picks up where you left off." />
+  <meta property="og:url" content="https://lullread.netlify.app/" />
+  <meta property="og:image" content="https://lullread.netlify.app/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Lull — a quiet Markdown, text and EPUB reader" />
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Lull — Free Markdown, Text & EPUB Reader" />
+  <meta name="twitter:description" content="A quiet, distraction-free web reader for Markdown, text, and EPUB books. Private, offline, no account." />
+  <meta name="twitter:image" content="https://lullread.netlify.app/og-image.png" />
+
+  <!-- Structured data: helps Google rich results and AI search engines understand what Lull is -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        "name": "Lull",
+        "url": "https://lullread.netlify.app/",
+        "description": "A free, distraction-free web reader for Markdown, plain text, and EPUB books. Runs entirely in the browser, works offline, keeps your files private, and remembers where you left off.",
+        "applicationCategory": "BrowserApplication",
+        "operatingSystem": "Any (web browser)",
+        "browserRequirements": "Requires a modern web browser with JavaScript enabled",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "featureList": [
+          "Read Markdown (.md) files",
+          "Read plain text (.txt) files",
+          "Read EPUB books, one chapter at a time",
+          "Distraction-free, sepia reading theme",
+          "Remembers your reading position and resumes where you left off",
+          "Highlighting with local, exportable highlights",
+          "Read aloud (text-to-speech)",
+          "Adjustable font size and line width",
+          "Works offline as an installable PWA",
+          "Fully private — files never leave your device"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is Lull free?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Lull is a free web app with no ads and no account required." }
+          },
+          {
+            "@type": "Question",
+            "name": "Can Lull open EPUB files?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. Lull opens EPUB books and lets you read them a chapter at a time in a clean reading view, remembering your place. It also opens Markdown (.md) and plain text (.txt) files." }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Lull upload my files?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. Everything stays in your browser. Files are stored locally and are never uploaded to a server, so your reading is completely private and works offline." }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need to install anything to read Markdown or EPUB with Lull?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No installation is required — Lull runs in any modern web browser. You can optionally install it as a PWA for an app-like, full-screen experience." }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
 </head>
 <body>
   <div id="root"></div>
+
+  <!-- Crawlable fallback for search engines and AI crawlers that do not run JavaScript.
+       This is the honest no-JS experience and describes what Lull is. -->
+  <noscript>
+    <main style="max-width:40rem;margin:3rem auto;padding:0 1.25rem;font-family:Georgia,'Times New Roman',serif;color:#41372a;background:#f4ecd8;line-height:1.6">
+      <h1>Lull — a quiet Markdown, text &amp; EPUB reader</h1>
+      <p>Lull is a free, distraction-free web app for reading <strong>Markdown (.md)</strong>, <strong>plain text (.txt)</strong>, and <strong>EPUB</strong> books directly in your browser.</p>
+      <p>It is private by design — your files never leave your device — works offline, needs no account, and picks up right where you left off.</p>
+      <h2>What Lull does</h2>
+      <ul>
+        <li>Reads Markdown, text, and EPUB files in a calm, sepia reading view</li>
+        <li>Opens EPUB books a chapter at a time and remembers your place</li>
+        <li>Highlighting, read-aloud (text-to-speech), and adjustable typography</li>
+        <li>Installable as a PWA and fully usable offline</li>
+        <li>Nothing is uploaded — everything is stored locally in your browser</li>
+      </ul>
+      <p><strong>Lull requires JavaScript to run.</strong> Please enable JavaScript to open and read your files.</p>
+    </main>
+  </noscript>
+
   <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

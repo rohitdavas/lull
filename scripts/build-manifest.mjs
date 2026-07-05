@@ -14,11 +14,18 @@ import { dirname, join, extname } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const BLOGS_DIR = join(__dirname, '..', 'public', 'blogs');
+const PUBLIC_DIR = join(__dirname, '..', 'public');
+const BLOGS_DIR = join(PUBLIC_DIR, 'blogs');
 const OUT = join(BLOGS_DIR, 'manifest.json');
-const EPUBS_DIR = join(__dirname, '..', 'public', 'epubs');
+const EPUBS_DIR = join(PUBLIC_DIR, 'epubs');
 const EPUB_OUT = join(EPUBS_DIR, 'manifest.json');
+const SITEMAP_OUT = join(PUBLIC_DIR, 'sitemap.xml');
 const MD_EXT = new Set(['.md', '.markdown', '.txt']);
+
+// Canonical site origin, used for the sitemap. The app has no per-post routing
+// (library and reader are in-app state, not URLs), so the site is a single
+// crawlable URL: the home page / reader.
+const SITE_URL = 'https://lullread.netlify.app/';
 
 function splitFrontmatter(md) {
   const m = md.match(/^﻿?---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -109,6 +116,24 @@ async function buildEpubManifest() {
   console.log(`[build-manifest] wrote ${books.length} book(s) → public/epubs/manifest.json`);
 }
 
+async function writeSitemap() {
+  const lastmod = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '  <url>',
+    `    <loc>${SITE_URL}</loc>`,
+    `    <lastmod>${lastmod}</lastmod>`,
+    '    <changefreq>weekly</changefreq>',
+    '    <priority>1.0</priority>',
+    '  </url>',
+    '</urlset>',
+    '',
+  ].join('\n');
+  await writeFile(SITEMAP_OUT, xml, 'utf8');
+  console.log('[build-manifest] wrote sitemap.xml');
+}
+
 async function main() {
   let files = [];
   try {
@@ -144,6 +169,7 @@ async function main() {
   console.log(`[build-manifest] wrote ${posts.length} post(s) → public/blogs/manifest.json`);
 
   await buildEpubManifest();
+  await writeSitemap();
 }
 
 main().catch((e) => { console.error('[build-manifest] failed:', e); process.exit(1); });

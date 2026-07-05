@@ -1,11 +1,17 @@
 {
-  "name": "Lull",
+  "name": "Lull — Markdown, Text & EPUB Reader",
   "short_name": "Lull",
-  "description": "A quiet markdown reader that picks up where you left off.",
+  "description": "A quiet, distraction-free reader for Markdown, text, and EPUB books. Private, offline, and it picks up where you left off.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#f4ecd8",
-  "theme_color": "#f4ecd8"
+  "theme_color": "#f4ecd8",
+  "categories": ["books", "productivity", "utilities"],
+  "icons": [
+    { "src": "./favicon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" },
+    { "src": "./icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "./icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" }
+  ]
 }
