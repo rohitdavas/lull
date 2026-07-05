@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadBlogIndex, fetchBlogContent } from './blogs.js';
+import { loadBlogIndex, fetchBlogContent, loadEpubIndex } from './blogs.js';
 import {
   progressiveRender,
   splitFrontmatter,
@@ -130,11 +130,11 @@ export default function App() {
   const findPost = (id) => allPosts.find((p) => p.id === id) || null;
   const cur = findPost(currentId);
 
-  // ---- load the blog index once ----
+  // ---- load the built-in library index once (blog posts + sample books) ----
   useEffect(() => {
     let alive = true;
-    loadBlogIndex()
-      .then((list) => { if (alive) { setBlogPosts(list); setBlogsLoaded(true); } })
+    Promise.all([loadBlogIndex(), loadEpubIndex().catch(() => [])])
+      .then(([blogs, books]) => { if (alive) { setBlogPosts([...books, ...blogs]); setBlogsLoaded(true); } })
       .catch(() => { if (alive) setBlogsLoaded(true); });
     return () => { alive = false; };
   }, []);
@@ -269,8 +269,7 @@ export default function App() {
         await new Promise((r) => setTimeout(r, 0));
         if (cancelled) return;
         try {
-          const blob = await idbGetBlob(post.id);
-          if (!blob) throw new Error('missing');
+          const blob = await epubBlobFor(post);
           const u8 = new Uint8Array(await blob.arrayBuffer());
           const book = openEpub(u8);
           if (cancelled) return;
@@ -511,8 +510,8 @@ export default function App() {
     if (!cur) return;
     // EPUB: hand back the original book file.
     if (cur.format === 'epub') {
-      const blob = await idbGetBlob(cur.id);
-      if (!blob) return;
+      let blob;
+      try { blob = await epubBlobFor(cur); } catch { return; }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = slug(cur.title) + '.epub';
@@ -555,6 +554,18 @@ export default function App() {
   };
   const looksLikeEpub = (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip';
   const looksLikeText = (f) => /\.(md|markdown|txt|text)$/i.test(f.name) || (f.type || '').startsWith('text');
+  // The raw .epub for a post as a Blob. Built-in sample books (post.url) are
+  // fetched from static assets; user-opened books live in IndexedDB.
+  const epubBlobFor = async (post) => {
+    if (post && post.url) {
+      const res = await fetch(post.url);
+      if (!res.ok) throw new Error('epub ' + res.status);
+      return res.blob();
+    }
+    const blob = await idbGetBlob(post.id);
+    if (!blob) throw new Error('missing');
+    return blob;
+  };
   // Free the current book's decompressed files and image blob URLs.
   const freeEpubSession = () => {
     imageUrlsRef.current.forEach((u) => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } });
@@ -655,14 +666,13 @@ export default function App() {
     if (looksLikeText(f)) { f.text().then((txt) => ingestText(txt, f.name)).catch(() => {}); return; }
     showNotice('Unsupported file — open a .md, .txt or .epub.');
   };
-  const openFromDisk = async () => {
-    if (window.showOpenFilePicker) {
-      try {
-        const [h] = await window.showOpenFilePicker({ multiple: false, types: [{ description: 'Books & text', accept: { 'application/epub+zip': ['.epub'], 'text/markdown': ['.md', '.markdown'], 'text/plain': ['.txt', '.text'] } }] });
-        ingestFile(await h.getFile());
-        return;
-      } catch (e) { if (e && e.name === 'AbortError') return; /* else fall back to input */ }
-    }
+  const openFromDisk = () => {
+    // A plain <input type="file"> is a single, reliable picker on every browser
+    // and already filters to EPUB / Markdown / text via its `accept`. We don't
+    // keep a file handle around (Save uses its own picker), so the File System
+    // Access API's showOpenFilePicker would only add flakiness here with no
+    // benefit — and its handle.getFile() failing was what made EPUBs "ask twice
+    // and load on the second try". The <input> avoids all of that.
     if (fileInputRef.current) fileInputRef.current.click();
   };
   const onHiddenFileChange = (e) => {
@@ -806,7 +816,7 @@ export default function App() {
                   <button onClick={openSupport} title={supporter ? 'You’re a supporter — thank you!' : 'Support Lull'} style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: supporter ? 'var(--accent)' : 'var(--surface)', color: supporter ? 'var(--surface)' : 'var(--accent)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>♥</button>
                   <button onClick={() => setShowPrivacy(true)} title="Privacy & your data" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🔒</button>
                   <button onClick={cycleTheme} title="Change theme" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{GLYPH[theme]}</button>
-                  <button onClick={openFromDisk} title="Open a markdown file from disk" style={{ height: 42, padding: '0 16px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Open</button>
+                  <button onClick={openFromDisk} title="Open a book or text file — EPUB, Markdown or .txt" style={{ height: 42, padding: '0 16px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Open</button>
                   <button onClick={openAdd} style={{ height: 42, padding: '0 18px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ fontSize: 18, lineHeight: 0 }}>+</span> Add markdown</button>
                 </div>
               </header>
@@ -1121,7 +1131,7 @@ export default function App() {
               {SUPPORT_LINKS.length > 0 ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, margin: '18px 0 6px' }}>
                   {SUPPORT_LINKS.map((l) => (
-                    <a key={l.key} href={SUPPORT[l.key]} target="_blank" rel="noopener noreferrer" style={{ height: 44, padding: '0 18px', borderRadius: 999, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', fontSize: 14, fontWeight: 500, border: l.primary ? 'none' : '1px solid var(--border)', background: l.primary ? 'var(--fg)' : 'transparent', color: l.primary ? 'var(--bg)' : 'var(--fg)' }}>{l.label}</a>
+                    <a key={l.key} href={/^https?:\/\//.test(SUPPORT[l.key]) ? SUPPORT[l.key] : `https://${SUPPORT[l.key]}`} target="_blank" rel="noopener noreferrer" style={{ height: 44, padding: '0 18px', borderRadius: 999, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', fontSize: 14, fontWeight: 500, border: l.primary ? 'none' : '1px solid var(--border)', background: l.primary ? 'var(--fg)' : 'transparent', color: l.primary ? 'var(--bg)' : 'var(--fg)' }}>{l.label}</a>
                   ))}
                 </div>
               ) : (

@@ -6,7 +6,7 @@
 
 export const SUPPORT = {
   // One-time "coffee". e.g. 'https://www.buymeacoffee.com/yourname'
-  buyMeACoffee: '',
+  buyMeACoffee: 'https://buymeacoffee.com/rohitdavas',
   // One-time + monthly, low fees. e.g. 'https://ko-fi.com/yourname'
   koFi: '',
   // Recurring, great for an OSS/dev audience. e.g. 'https://github.com/sponsors/yourname'
