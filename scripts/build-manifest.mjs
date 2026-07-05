@@ -82,6 +82,7 @@ async function main() {
       words,
       readTime: Math.max(1, Math.round(words / 220)),
       createdAt: Number.isNaN(dated) ? info.mtimeMs : dated,
+      ...(meta.collection ? { collection: meta.collection } : {}),
     });
   }
   posts.sort((a, b) => b.createdAt - a.createdAt || a.file.localeCompare(b.file));

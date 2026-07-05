@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadBlogIndex, fetchBlogContent } from './blogs.js';
 import {
   progressiveRender,
+  splitFrontmatter,
   titleFromHeading,
   firstLineTitle,
   readTime,
@@ -115,6 +116,17 @@ export default function App() {
   const chapterRenderRef = useRef(null);
 
   const allPosts = useMemo(() => [...blogPosts, ...userPosts], [blogPosts, userPosts]);
+  // Collections curated by blog frontmatter (`collection:`). Derived, read-only,
+  // and merged with the user's own collections for the chip bar / filtering.
+  const blogCollections = useMemo(() => {
+    const map = new Map();
+    for (const p of blogPosts) {
+      if (!p.collection) continue;
+      if (!map.has(p.collection)) map.set(p.collection, { id: 'coll:' + p.collection.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: p.collection, items: [], derived: true });
+      map.get(p.collection).items.push(p.id);
+    }
+    return [...map.values()];
+  }, [blogPosts]);
   const findPost = (id) => allPosts.find((p) => p.id === id) || null;
   const cur = findPost(currentId);
 
@@ -223,7 +235,8 @@ export default function App() {
     };
     const applyHl = () => { const hs = highlightsRef.current[post.id] || []; if (hs.length) applyHighlights(el, hs); };
     setActiveId(null);
-    progressiveRender(el, content, { onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
+    const body = splitFrontmatter(content).body; // don't render YAML frontmatter
+    progressiveRender(el, body, { onBatch: () => { syncToc(); anchor(); applyHl(); }, signal: ctrl.signal }).then((r) => {
       if (r.aborted) return;
       applyHl();
       if (!userTook && sc) requestAnimationFrame(() => { anchor(); setScrollPct(savedPct); });
@@ -741,7 +754,8 @@ export default function App() {
       return { id: p.id, title: p.title, excerpt: postExcerpt(p), sourceLabel: sourceLabel(p), meta, pctStr: Math.round(pct * 100) + '%', done, isUser: p.source === 'user' };
     });
 
-  const activeColl = activeFolder ? collections.find((f) => f.id === activeFolder) : null;
+  const shownCollections = [...blogCollections, ...collections];
+  const activeColl = activeFolder ? shownCollections.find((f) => f.id === activeFolder) : null;
   const visibleCards = activeColl ? cards.filter((c) => activeColl.items.includes(c.id)) : cards;
   const collectionsOf = (postId) => collections.filter((f) => f.items.includes(postId)).length;
 
@@ -800,8 +814,8 @@ export default function App() {
               {cards.length > 0 && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 22 }}>
                   <button onClick={() => setActiveFolder(null)} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, fontWeight: 500, border: `1px solid ${activeFolder === null ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === null ? 'var(--accent)' : 'var(--surface)', color: activeFolder === null ? 'var(--surface)' : 'var(--fg)' }}>All Reading</button>
-                  {collections.map((f) => (
-                    <button key={f.id} onClick={() => setActiveFolder((a) => (a === f.id ? null : f.id))} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, border: `1px solid ${activeFolder === f.id ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === f.id ? 'var(--accent)' : 'var(--surface)', color: activeFolder === f.id ? 'var(--surface)' : 'var(--fg)' }}>📁 {f.name}<span style={{ opacity: .65, fontSize: 12 }}>{f.items.length}</span></button>
+                  {shownCollections.map((f) => (
+                    <button key={f.id} onClick={() => setActiveFolder((a) => (a === f.id ? null : f.id))} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, border: `1px solid ${activeFolder === f.id ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === f.id ? 'var(--accent)' : 'var(--surface)', color: activeFolder === f.id ? 'var(--surface)' : 'var(--fg)' }}>{f.derived ? '♥' : '📁'} {f.name}<span style={{ opacity: .65, fontSize: 12 }}>{f.items.length}</span></button>
                   ))}
                   <button onClick={() => { setNewCollName(''); setCollModal({ postId: null }); }} title="New collection" style={{ height: 34, width: 34, borderRadius: 999, cursor: 'pointer', fontSize: 18, lineHeight: 1, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--fg-soft)' }}>＋</button>
                 </div>

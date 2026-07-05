@@ -20,6 +20,7 @@ export async function loadBlogIndex() {
     excerpt: m.excerpt || '',
     readTimeMin: m.readTime || 0,
     createdAt: m.createdAt || 0,
+    collection: m.collection || null,
     content: null,
   }));
 }
