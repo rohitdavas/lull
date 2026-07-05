@@ -20,6 +20,16 @@ function parseXml(str, type = 'application/xml') {
   return new DOMParser().parseFromString(str, type);
 }
 
+// XHTML lets RCDATA/RAWTEXT elements self-close (`<title/>`, `<style/>`), but the
+// HTML parser ignores the `/` and keeps the element open — so a self-closed
+// `<title/>` in the head swallows the rest of the document (link, </head>, <body>,
+// the whole chapter) as its text, leaving <body> empty and the page blank. EPUB
+// content is XHTML, so normalize these to explicit open/close before HTML-parsing.
+const RCDATA_SELF_CLOSE = /<(title|textarea|style|script|xmp|iframe|noembed|noframes|noscript)((?:\s[^>]*?)?)\s*\/>/gi;
+function parseHtml(str) {
+  return new DOMParser().parseFromString(str.replace(RCDATA_SELF_CLOSE, '<$1$2></$1>'), 'text/html');
+}
+
 function resolvePath(fromFile, rel) {
   const dir = fromFile.includes('/') ? fromFile.slice(0, fromFile.lastIndexOf('/')) : '';
   const stack = dir ? dir.split('/') : [];
@@ -42,7 +52,7 @@ function readToc(files, navPath, ncxPath) {
   const map = {};
   try {
     if (navPath && files[navPath]) {
-      const doc = parseXml(strFromU8(files[navPath]), 'text/html');
+      const doc = parseHtml(strFromU8(files[navPath]));
       const navs = [...doc.querySelectorAll('nav')];
       const nav = navs.find((n) => (n.getAttribute('epub:type') || n.getAttribute('type')) === 'toc') || navs[0];
       if (nav) nav.querySelectorAll('a[href]').forEach((a) => {
@@ -106,7 +116,7 @@ export function openEpub(u8) {
 // Plain text of one chapter (excerpt/word-count). Inflates only that chapter.
 export function chapterText(u8, path) {
   const files = inflate(u8, (n) => n === path);
-  const body = files[path] ? parseXml(strFromU8(files[path]), 'text/html').body : null;
+  const body = files[path] ? parseHtml(strFromU8(files[path])).body : null;
   return body ? (body.textContent || '') : '';
 }
 
@@ -117,7 +127,7 @@ export function loadChapter(u8, path) {
   const files = inflate(u8, (n) => n === path);
   const raw = files[path];
   if (!raw) return { html: '', imageUrls };
-  const body = parseXml(strFromU8(raw), 'text/html').body;
+  const body = parseHtml(strFromU8(raw)).body;
   if (!body) return { html: '', imageUrls };
   body.querySelectorAll('script, style, link, meta, title').forEach((n) => n.remove());
   body.querySelectorAll('[style]').forEach((n) => n.removeAttribute('style'));
