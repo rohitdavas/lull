@@ -5,3 +5,16 @@ dist/
 
 # Generated at build time by scripts/build-manifest.mjs
 public/blogs/manifest.json
+public/epubs/manifest.json
+
+# Local test books, never published: test-epubs/ sits outside public/ so Vite
+# doesn't copy it into dist/. Open these through the file picker.
+test-epubs/
+
+# public/ is served verbatim, so anything committed here is published at
+# /epubs/* on the live site. Ignore every .epub by default; allow only the ones
+# we're licensed to ship as samples.
+public/epubs/*.epub
+public/epubs/**/*.epub
+!public/epubs/The-Myth-of-Sisyphus-Readers-Companion.epub
+!public/epubs/The_Meek_One_Summary.epub
