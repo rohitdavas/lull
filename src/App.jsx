@@ -845,7 +845,7 @@ export default function App() {
                   <h1 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 500, fontSize: 'clamp(38px,7vw,58px)', lineHeight: .95, letterSpacing: '-.025em', margin: '0 0 8px' }}>Lull</h1>
                   <div style={{ fontSize: 13, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Where I left off</div>
                 </div>
-                <div style={{ display: 'flex', gap: 10, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: isWide ? 'flex-end' : 'flex-start', minWidth: 0 }}>
                   <button onClick={openSupport} title={supporter ? 'You’re a supporter — thank you!' : 'Support Lull'} style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: supporter ? 'var(--accent)' : 'var(--surface)', color: supporter ? 'var(--surface)' : 'var(--accent)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>♥</button>
                   <button onClick={() => setShowPrivacy(true)} title="Privacy & your data" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🔒</button>
                   <button onClick={cycleTheme} title="Change theme" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{GLYPH[theme]}</button>
