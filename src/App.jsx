@@ -10,8 +10,9 @@ import {
   slug,
 } from './lib/markdown.js';
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
-import { openEpub, chapterText, loadChapter, resolveTocLink } from './lib/epub.js';
+import { openEpub, chapterText, loadChapter, loadCover, resolveTocLink } from './lib/epub.js';
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
+import { coverColor, accentForTheme } from './lib/cover.js';
 import { SUPPORT, isSupporter, redeemSupporterCode } from './support.js';
 
 const THEMES = {
@@ -37,6 +38,46 @@ const SUPPORT_LINKS = [
 const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 const popBtn = { border: 'none', background: 'transparent', color: 'var(--bg)', cursor: 'pointer', fontSize: 13.5, fontWeight: 500, padding: '7px 12px', borderRadius: 7, whiteSpace: 'nowrap' };
 const popDiv = { width: 1, height: 18, background: 'color-mix(in srgb, var(--bg) 30%, transparent)' };
+
+// ---- inline stroke icons (modern, monochrome, follow currentColor) ----
+// `size` may be a number (px) or any CSS length — pass a clamp() to make an
+// icon scale with the viewport (smaller on phones, capped on desktop).
+const Icon = ({ path, size = 24, sw = 1.6, fill = 'none' }) => {
+  const dim = typeof size === 'number' ? size + 'px' : size;
+  return (
+    <svg viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ width: dim, height: dim, flexShrink: 0 }}>
+      {Array.isArray(path) ? path.map((d, i) => <path key={i} d={d} />) : <path d={path} />}
+    </svg>
+  );
+};
+const ICONS = {
+  book: ['M6 4h11a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6.5A2.5 2.5 0 0 1 4 18.5V6a2 2 0 0 1 2-2z', 'M8 4v16'],
+  doc: ['M8 3h6l5 5v12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z', 'M14 3v5h5', 'M9.5 13h6', 'M9.5 16.5h6'],
+  coffee: ['M4 8h13v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z', 'M17 9h1.5a2.5 2.5 0 0 1 0 5H17', 'M8 2.5c-.6.8-.6 1.7 0 2.5M12 2.5c-.6.8-.6 1.7 0 2.5'],
+  library: ['M4 5h6v6H4z', 'M14 5h6v6h-6z', 'M4 15h6v4H4z', 'M14 15h6v4h-6z'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  close: ['M6 6l12 12', 'M18 6L6 18'],
+  lock: ['M5.5 11.5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z', 'M8 10.5V8a4 4 0 0 1 8 0v2.5'],
+  chevron: 'M9 6l6 6-6 6',
+  plus: ['M12 5v14', 'M5 12h14'],
+  sun: ['M12 4v2', 'M12 18v2', 'M4 12H2', 'M22 12h-2', 'M6 6l-1.5-1.5', 'M18 6l1.5-1.5', 'M6 18l-1.5 1.5', 'M18 18l1.5 1.5', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'],
+};
+// Perceived lightness of a #rrggbb colour (0–1), to tell light themes from dark.
+function hexLum(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return 1;
+  const n = parseInt(m[1], 16);
+  return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+}
+
+// ---- home-screen shared styles ----
+const topBarBtn = { height: 42, display: 'inline-flex', alignItems: 'center', gap: 9, padding: '0 14px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14 };
+const countPill = { fontSize: 11.5, fontWeight: 600, lineHeight: 1, padding: '3px 7px', borderRadius: 999, background: 'color-mix(in srgb, var(--accent) 16%, transparent)', color: 'var(--accent)' };
+const homeAction = { flex: '1 1 150px', maxWidth: 210, minWidth: 138, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '22px 16px', borderRadius: 18, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', textAlign: 'center' };
+const homeActionIcon = { width: 'clamp(42px,11vw,52px)', height: 'clamp(42px,11vw,52px)', borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'color-mix(in srgb, var(--accent) 13%, transparent)', color: 'var(--accent)' };
+const recentTile = { display: 'flex', alignItems: 'center', gap: 'clamp(16px,3vw,22px)', width: '100%', maxWidth: 520, padding: 16, borderRadius: 20, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', textAlign: 'left', boxShadow: '0 14px 40px -22px rgba(0,0,0,.55)' };
+const coverBox = { width: 86, height: 120, flexShrink: 0, borderRadius: 10, overflow: 'hidden', background: 'color-mix(in srgb, var(--accent) 18%, var(--bg))', boxShadow: '0 8px 20px -10px rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
+const moreRow = { display: 'flex', alignItems: 'center', gap: 11, width: '100%', textAlign: 'left', border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, padding: '10px 8px', borderRadius: 9 };
 
 function load(k, fb) {
   try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; }
@@ -73,6 +114,11 @@ export default function App() {
   const [scrollPct, setScrollPct] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false); // left slide-over with all books
+  const [showMore, setShowMore] = useState(false);       // top-right settings panel
+  const [coverColors, setCoverColors] = useState(() => load('mdreader.coverColors', {}) || {}); // id -> {h,s,l}
+  const [recentCover, setRecentCover] = useState(null);  // object-URL for the home tile
+  const coverUrlCacheRef = useRef({}); // id -> object-URL, kept for the session
   const [dataLossDismissed, setDataLossDismissed] = useState(() => !!load('mdreader.dismissedDataLoss', false));
   const [showSupport, setShowSupport] = useState(false);
   const [supporter, setSupporter] = useState(() => isSupporter());
@@ -193,7 +239,10 @@ export default function App() {
   useEffect(() => { save('mdreader.posts', userPosts); }, [userPosts]);
   useEffect(() => { save('mdreader.collections', collections); }, [collections]);
   useEffect(() => { save('mdreader.highlights', highlights); }, [highlights]);
+  useEffect(() => { save('mdreader.coverColors', coverColors); }, [coverColors]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
+  // Revoke any cover object-URLs held for the session on unmount.
+  useEffect(() => () => { Object.values(coverUrlCacheRef.current).forEach((u) => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }); }, []);
 
   // ---- reader (markdown / blog): fetch if needed + progressively render ----
   useEffect(() => {
@@ -322,6 +371,7 @@ export default function App() {
     const savedCh = (progressRef.current[id] && progressRef.current[id].chapter) || 0;
     setChapterIdx(p && p.format === 'epub' ? savedCh : 0);
     setView('reader'); setCurrentId(id); setShowToc(false); setShowSettings(false); setScrollPct(0); setImmersive(false);
+    setShowLibrary(false); setShowMore(false);
   };
 
   // Scroll to an element by id within the current chapter. Returns whether it hit.
@@ -706,8 +756,11 @@ export default function App() {
     // Access API's showOpenFilePicker would only add flakiness here with no
     // benefit — and its handle.getFile() failing was what made EPUBs "ask twice
     // and load on the second try". The <input> avoids all of that.
-    if (fileInputRef.current) fileInputRef.current.click();
+    if (fileInputRef.current) { fileInputRef.current.accept = '.md,.markdown,.txt,.text,.epub,text/markdown,text/plain,application/epub+zip'; fileInputRef.current.click(); }
   };
+  // Home actions: narrow the OS file dialog to the kind being opened.
+  const openEpubPicker = () => { setShowMore(false); if (fileInputRef.current) { fileInputRef.current.accept = '.epub,application/epub+zip'; fileInputRef.current.click(); } };
+  const openMarkdown = () => { setShowMore(false); openAdd(); }; // paste-or-open-file modal
   const onHiddenFileChange = (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = ''; // reset so re-selecting the same file fires change again
@@ -814,6 +867,40 @@ export default function App() {
   const isEpubReader = !!(cur && cur.format === 'epub');
   const chapterCount = epubDoc ? epubDoc.count : 0;
 
+  // ---- home screen: the most-recent book + a cover-derived accent ----
+  const recentCard = cards[0] || null;
+  const recentPost = recentCard ? findPost(recentCard.id) : null;
+  const recentId = recentCard ? recentCard.id : null;
+  const isDarkTheme = hexLum(THEMES[theme]['--bg']) < 0.42;
+  const homeAccent = (recentId && coverColors[recentId]) ? accentForTheme(coverColors[recentId], isDarkTheme) : null;
+
+  // Load the recent book's cover (image for the tile) and, once, its accent colour.
+  useEffect(() => {
+    let cancelled = false;
+    setRecentCover(null);
+    if (view !== 'library' || !recentPost || recentPost.format !== 'epub') return;
+    const id = recentPost.id;
+    const grabColor = (url) => { if (coverColors[id]) return; coverColor(url).then((hsl) => { if (!cancelled && hsl) setCoverColors((prev) => ({ ...prev, [id]: hsl })); }); };
+    const cached = coverUrlCacheRef.current[id];
+    if (cached) { setRecentCover(cached); grabColor(cached); return; }
+    (async () => {
+      try {
+        const blob = await epubBlobFor(recentPost);
+        const u8 = new Uint8Array(await blob.arrayBuffer());
+        const book = openEpub(u8);
+        if (cancelled || !book.coverPath) return;
+        const url = loadCover(u8, book.coverPath);
+        if (!url) return;
+        if (cancelled) { URL.revokeObjectURL(url); return; }
+        coverUrlCacheRef.current[id] = url;
+        setRecentCover(url);
+        grabColor(url);
+      } catch { /* covers are best-effort */ }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, recentId]);
+
   const rootStyle = { ...THEMES[theme], '--reader-fs': fontSize + 'px', '--reader-w': lineWidth + 'ch', height: '100dvh', minHeight: '100%', background: 'var(--bg)' };
 
   return (
@@ -836,89 +923,172 @@ export default function App() {
           <div style={{ position: 'fixed', left: '50%', bottom: 28, transform: 'translateX(-50%)', zIndex: 70, background: 'var(--fg)', color: 'var(--bg)', padding: '10px 18px', borderRadius: 999, fontSize: 13.5, boxShadow: '0 8px 28px rgba(0,0,0,.28)', maxWidth: 'calc(100vw - 32px)', textAlign: 'center' }}>{notice}</div>
         )}
 
-        {/* ============ LIBRARY ============ */}
+        {/* ============ HOME ============ */}
         {view === 'library' && (
-          <div className="mdr-scroll" style={{ height: '100%', overflowY: 'auto' }}>
-            <div style={{ maxWidth: 1080, margin: '0 auto', padding: 'clamp(28px,6vw,72px) clamp(20px,5vw,48px) 96px' }}>
-              <header style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 'clamp(32px,6vw,64px)' }}>
-                <div>
-                  <h1 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 500, fontSize: 'clamp(38px,7vw,58px)', lineHeight: .95, letterSpacing: '-.025em', margin: '0 0 8px' }}>Lull</h1>
-                  <div style={{ fontSize: 13, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--fg-soft)' }}>Where I left off</div>
-                </div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: isWide ? 'flex-end' : 'flex-start', minWidth: 0 }}>
-                  <button onClick={openSupport} title={supporter ? 'You’re a supporter — thank you!' : 'Support Lull'} style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: supporter ? 'var(--accent)' : 'var(--surface)', color: supporter ? 'var(--surface)' : 'var(--accent)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>♥</button>
-                  <button onClick={() => setShowPrivacy(true)} title="Privacy & your data" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🔒</button>
-                  <button onClick={cycleTheme} title="Change theme" style={{ width: 42, height: 42, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{GLYPH[theme]}</button>
-                  <button onClick={openFromDisk} title="Open a book or text file — EPUB, Markdown or .txt" style={{ height: 42, padding: '0 16px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>Open</button>
-                  <button onClick={openAdd} style={{ height: 42, padding: '0 18px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ fontSize: 18, lineHeight: 0 }}>+</span> Add markdown</button>
-                </div>
-              </header>
+          <div className="mdr-scroll" style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', transition: 'background .5s ease', ...(homeAccent ? { '--accent': homeAccent } : {}), background: homeAccent ? `linear-gradient(180deg, color-mix(in srgb, ${homeAccent} 13%, var(--bg)) 0%, var(--bg) 46%)` : 'var(--bg)' }}>
 
-              {cards.length > 0 && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 22 }}>
-                  <button onClick={() => setActiveFolder(null)} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, fontWeight: 500, border: `1px solid ${activeFolder === null ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === null ? 'var(--accent)' : 'var(--surface)', color: activeFolder === null ? 'var(--surface)' : 'var(--fg)' }}>All Reading</button>
-                  {shownCollections.map((f) => (
-                    <button key={f.id} onClick={() => setActiveFolder((a) => (a === f.id ? null : f.id))} style={{ height: 34, padding: '0 14px', borderRadius: 999, cursor: 'pointer', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, border: `1px solid ${activeFolder === f.id ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === f.id ? 'var(--accent)' : 'var(--surface)', color: activeFolder === f.id ? 'var(--surface)' : 'var(--fg)' }}>{f.derived ? '♥' : '📁'} {f.name}<span style={{ opacity: .65, fontSize: 12 }}>{f.items.length}</span></button>
-                  ))}
-                  <button onClick={() => { setNewCollName(''); setCollModal({ postId: null }); }} title="New collection" style={{ height: 34, width: 34, borderRadius: 999, cursor: 'pointer', fontSize: 18, lineHeight: 1, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--fg-soft)' }}>＋</button>
-                </div>
-              )}
+            {/* top bar: Library (left) · More (right) */}
+            <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 'clamp(14px,3vw,20px) clamp(14px,4vw,26px)' }}>
+              <button onClick={() => setShowLibrary(true)} title="Your library — all books & collections" style={topBarBtn}>
+                <Icon path={ICONS.library} size="clamp(16px,4.4vw,18px)" />
+                <span style={{ fontWeight: 500 }}>Library</span>
+                {cards.length > 0 && <span style={countPill}>{cards.length}</span>}
+              </button>
+              <button onClick={() => setShowMore(true)} title="More — themes, privacy, fullscreen" aria-label="More" style={{ ...topBarBtn, padding: 0, width: 42, justifyContent: 'center' }}>
+                <Icon path={ICONS.more} size="clamp(19px,5vw,22px)" sw={2.4} />
+              </button>
+            </div>
 
-              {userPosts.length > 0 && !dataLossDismissed && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', marginBottom: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12 }}>
-                  <div style={{ flex: 1, minWidth: 200, fontSize: 13, lineHeight: 1.5, color: 'var(--fg-soft)' }}>
-                    Files you add live only in this browser and aren’t synced anywhere. Clearing browser data will remove them — open a piece and use <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>Save (↓)</strong> to keep a copy on disk.
+            {/* centred hero: wordmark · recent book · three actions */}
+            <div style={{ flex: 1, width: '100%', maxWidth: 720, margin: '0 auto', padding: '8px clamp(20px,5vw,32px) 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(26px,4.5vh,44px)' }}>
+              <div style={{ textAlign: 'center' }}>
+                <h1 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 500, fontSize: 'clamp(34px,6vw,50px)', lineHeight: 1, letterSpacing: '-.025em', margin: 0 }}>Lull</h1>
+                <div style={{ fontSize: 12, letterSpacing: '.18em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginTop: 9 }}>Where I left off</div>
+              </div>
+
+              {recentCard && recentPost && (
+                <button onClick={() => openPost(recentCard.id)} className="mdr-home-action" style={recentTile}>
+                  <div style={coverBox}>
+                    {recentCover
+                      ? <img src={recentCover} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                      : <span style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 34, fontWeight: 500, color: 'var(--accent)' }}>{(recentPost.title || '?').trim().charAt(0).toUpperCase()}</span>}
                   </div>
-                  <button onClick={dismissDataLoss} style={{ height: 34, padding: '0 14px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', cursor: 'pointer', fontSize: 13, flexShrink: 0 }}>Got it</button>
-                </div>
-              )}
-
-              {visibleCards.length > 0 && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,260px),1fr))', gap: 'clamp(14px,2.5vw,20px)' }}>
-                  {visibleCards.map((c) => (
-                    <div key={c.id} style={{ position: 'relative', border: '1px solid var(--border)', background: 'var(--surface)', borderRadius: 14, overflow: 'hidden' }}>
-                      <div onClick={() => openPost(c.id)} style={{ cursor: 'pointer', padding: '24px 24px 20px', minHeight: 190, display: 'flex', flexDirection: 'column' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                          <span style={{ fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600 }}>{c.sourceLabel}</span>
-                          {c.done && <span style={{ fontSize: 11, color: 'var(--fg-soft)' }}>· Finished</span>}
-                        </div>
-                        <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 22, lineHeight: 1.22, letterSpacing: '-.01em', margin: '0 0 10px', paddingRight: 40 }}>{c.title}</h2>
-                        <p style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 15, lineHeight: 1.55, color: 'var(--fg-soft)', margin: '0 0 16px', flex: 1, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{c.excerpt}</p>
-                        <div style={{ fontSize: 13, color: 'var(--fg-soft)' }}>{c.meta}</div>
-                      </div>
-                      <div style={{ height: 3, background: 'var(--border)' }}><div style={{ height: '100%', width: c.pctStr, background: 'var(--accent)', transition: 'width .3s ease' }} /></div>
-                      <button onClick={(e) => { e.stopPropagation(); setNewCollName(''); setCollModal({ postId: c.id }); }} title="Add to collection" style={{ position: 'absolute', top: 14, right: c.isUser ? 46 : 14, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: collectionsOf(c.id) ? 'var(--accent)' : 'var(--fg-soft)', cursor: 'pointer', fontSize: 13, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📁</button>
-                      {c.isUser && (
-                        <button onClick={(e) => { e.stopPropagation(); delPost(c.id); }} title="Remove" style={{ position: 'absolute', top: 14, right: 14, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 14, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
-                      )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600, marginBottom: 7 }}>{recentCard.sourceLabel}{recentCard.done ? ' · Finished' : ''}</div>
+                    <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 'clamp(20px,3.4vw,25px)', lineHeight: 1.2, letterSpacing: '-.01em', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{recentCard.title}</div>
+                    {recentPost.author ? <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 14.5, fontStyle: 'italic', color: 'var(--fg-soft)', marginTop: 4 }}>{recentPost.author}</div> : null}
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 12, fontSize: 13, fontWeight: 500, color: 'var(--accent)' }}>
+                      <span>{recentCard.done ? 'Read again' : /^Resume/.test(recentCard.meta) ? 'Continue' : 'Start reading'}</span>
+                      <Icon path={ICONS.chevron} size={16} />
+                      <span style={{ color: 'var(--fg-soft)', fontWeight: 400 }}>· {recentCard.meta}</span>
                     </div>
-                  ))}
+                  </div>
+                </button>
+              )}
+              {!recentCard && blogsLoaded && (
+                <div style={{ textAlign: 'center', color: 'var(--fg-soft)', padding: '4px 0' }}>
+                  <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 22, color: 'var(--fg)', marginBottom: 6 }}>Nothing open yet.</div>
+                  <div style={{ fontSize: 14.5 }}>Open a book or some markdown to begin.</div>
                 </div>
               )}
 
-              {cards.length > 0 && visibleCards.length === 0 && (
-                <div style={{ textAlign: 'center', padding: '64px 20px', color: 'var(--fg-soft)' }}>
-                  <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 22, color: 'var(--fg)', marginBottom: 8 }}>This collection is empty.</div>
-                  <div style={{ fontSize: 14 }}>Open a piece and use its 📁 button to add it here.</div>
-                </div>
-              )}
-
-              {cards.length === 0 && blogsLoaded && (
-                <div style={{ textAlign: 'center', padding: '80px 20px', color: 'var(--fg-soft)' }}>
-                  <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 24, color: 'var(--fg)', marginBottom: 10 }}>Nothing to read yet.</div>
-                  <div style={{ fontSize: 15, marginBottom: 24 }}>Add a markdown file to begin.</div>
-                  <button onClick={openAdd} style={{ height: 42, padding: '0 20px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--fg)', color: 'var(--bg)', cursor: 'pointer', fontSize: 14, fontWeight: 500 }}>+ Add markdown</button>
-                </div>
-              )}
-
-              <div style={{ marginTop: 48, paddingTop: 20, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--fg-soft)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span>🔒 Private — your files stay on this device. Nothing is uploaded, and no internet is needed to read them.</span>
-                <button onClick={() => setShowPrivacy(true)} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 12.5, padding: 0, textDecoration: 'underline' }}>Learn more</button>
-                <span style={{ opacity: .4 }}>·</span>
-                <button onClick={openSupport} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 12.5, padding: 0, textDecoration: 'underline' }}>{supporter ? '♥ You support Lull' : '♥ Support Lull'}</button>
+              <div style={{ display: 'flex', gap: 'clamp(10px,2vw,16px)', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
+                <button onClick={openEpubPicker} className="mdr-home-action" style={homeAction}>
+                  <span style={homeActionIcon}><Icon path={ICONS.book} size="clamp(21px,5.5vw,25px)" /></span>
+                  <span style={{ fontSize: 15, fontWeight: 600 }}>Open EPUB</span>
+                  <span style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>A book file</span>
+                </button>
+                <button onClick={openMarkdown} className="mdr-home-action" style={homeAction}>
+                  <span style={homeActionIcon}><Icon path={ICONS.doc} size="clamp(21px,5.5vw,25px)" /></span>
+                  <span style={{ fontSize: 15, fontWeight: 600 }}>Open Markdown</span>
+                  <span style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>Paste, or a .md / .txt</span>
+                </button>
+                <button onClick={openSupport} className="mdr-home-action" style={{ ...homeAction, borderColor: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, var(--surface))' }}>
+                  <span style={{ ...homeActionIcon, background: 'var(--accent)', color: 'var(--surface)' }}><Icon path={ICONS.coffee} size="clamp(21px,5.5vw,25px)" /></span>
+                  <span style={{ fontSize: 15, fontWeight: 600 }}>{supporter ? 'You support Lull' : 'Buy me a coffee'}</span>
+                  <span style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>{supporter ? 'Thank you ♥' : 'Keep Lull going'}</span>
+                </button>
               </div>
             </div>
           </div>
+        )}
+
+        {/* ============ LIBRARY DRAWER (all books + collections) ============ */}
+        {showLibrary && (
+          <>
+            <div onClick={() => setShowLibrary(false)} className="mdr-fade" style={{ position: 'absolute', inset: 0, zIndex: 44, background: 'rgba(0,0,0,.32)' }} />
+            <div className="mdr-scroll mdr-drawer" style={{ position: 'absolute', top: 0, left: 0, bottom: 0, zIndex: 45, width: 'min(420px,88vw)', background: 'var(--bg)', borderRight: '1px solid var(--border)', overflowY: 'auto', boxShadow: '14px 0 44px rgba(0,0,0,.2)' }}>
+              <div style={{ position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '18px clamp(16px,4vw,22px)', background: 'var(--bg)', borderBottom: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Icon path={ICONS.library} size={19} />
+                  <span style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 21, fontWeight: 600 }}>Library</span>
+                  {cards.length > 0 && <span style={countPill}>{cards.length}</span>}
+                </div>
+                <button onClick={() => setShowLibrary(false)} aria-label="Close" style={{ width: 34, height: 34, borderRadius: 9, border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon path={ICONS.close} size={20} /></button>
+              </div>
+
+              <div style={{ padding: 'clamp(16px,4vw,22px)' }}>
+                {cards.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 18 }}>
+                    <button onClick={() => setActiveFolder(null)} style={{ height: 32, padding: '0 13px', borderRadius: 999, cursor: 'pointer', fontSize: 12.5, fontWeight: 500, border: `1px solid ${activeFolder === null ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === null ? 'var(--accent)' : 'var(--surface)', color: activeFolder === null ? 'var(--surface)' : 'var(--fg)' }}>All Reading</button>
+                    {shownCollections.map((f) => (
+                      <button key={f.id} onClick={() => setActiveFolder((a) => (a === f.id ? null : f.id))} style={{ height: 32, padding: '0 13px', borderRadius: 999, cursor: 'pointer', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6, border: `1px solid ${activeFolder === f.id ? 'var(--accent)' : 'var(--border)'}`, background: activeFolder === f.id ? 'var(--accent)' : 'var(--surface)', color: activeFolder === f.id ? 'var(--surface)' : 'var(--fg)' }}>{f.derived ? '♥' : '📁'} {f.name}<span style={{ opacity: .65, fontSize: 11.5 }}>{f.items.length}</span></button>
+                    ))}
+                    <button onClick={() => { setNewCollName(''); setCollModal({ postId: null }); }} title="New collection" style={{ height: 32, width: 32, borderRadius: 999, cursor: 'pointer', fontSize: 17, lineHeight: 1, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--fg-soft)' }}>＋</button>
+                  </div>
+                )}
+
+                {userPosts.length > 0 && !dataLossDismissed && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 14px', marginBottom: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12 }}>
+                    <div style={{ flex: 1, minWidth: 160, fontSize: 12.5, lineHeight: 1.5, color: 'var(--fg-soft)' }}>Files you add live only in this browser. Open a piece and use <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>Save (↓)</strong> to keep a copy on disk.</div>
+                    <button onClick={dismissDataLoss} style={{ height: 32, padding: '0 13px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', cursor: 'pointer', fontSize: 12.5, flexShrink: 0 }}>Got it</button>
+                  </div>
+                )}
+
+                {visibleCards.length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,240px),1fr))', gap: 14 }}>
+                    {visibleCards.map((c) => (
+                      <div key={c.id} style={{ position: 'relative', border: '1px solid var(--border)', background: 'var(--surface)', borderRadius: 14, overflow: 'hidden' }}>
+                        <div onClick={() => openPost(c.id)} style={{ cursor: 'pointer', padding: '20px 20px 16px', minHeight: 150, display: 'flex', flexDirection: 'column' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                            <span style={{ fontSize: 10.5, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600 }}>{c.sourceLabel}</span>
+                            {c.done && <span style={{ fontSize: 10.5, color: 'var(--fg-soft)' }}>· Finished</span>}
+                          </div>
+                          <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 20, lineHeight: 1.22, letterSpacing: '-.01em', margin: '0 0 8px', paddingRight: 40 }}>{c.title}</h2>
+                          <p style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 14, lineHeight: 1.5, color: 'var(--fg-soft)', margin: '0 0 14px', flex: 1, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{c.excerpt}</p>
+                          <div style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>{c.meta}</div>
+                        </div>
+                        <div style={{ height: 3, background: 'var(--border)' }}><div style={{ height: '100%', width: c.pctStr, background: 'var(--accent)', transition: 'width .3s ease' }} /></div>
+                        <button onClick={(e) => { e.stopPropagation(); setNewCollName(''); setCollModal({ postId: c.id }); }} title="Add to collection" style={{ position: 'absolute', top: 12, right: c.isUser ? 44 : 12, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: collectionsOf(c.id) ? 'var(--accent)' : 'var(--fg-soft)', cursor: 'pointer', fontSize: 13, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📁</button>
+                        {c.isUser && (
+                          <button onClick={(e) => { e.stopPropagation(); delPost(c.id); }} title="Remove" style={{ position: 'absolute', top: 12, right: 12, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 14, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {cards.length > 0 && visibleCards.length === 0 && (
+                  <div style={{ textAlign: 'center', padding: '48px 12px', color: 'var(--fg-soft)' }}>
+                    <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 20, color: 'var(--fg)', marginBottom: 8 }}>This collection is empty.</div>
+                    <div style={{ fontSize: 13.5 }}>Open a piece and use its 📁 button to add it here.</div>
+                  </div>
+                )}
+                {cards.length === 0 && blogsLoaded && (
+                  <div style={{ textAlign: 'center', padding: '56px 12px', color: 'var(--fg-soft)' }}>
+                    <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 21, color: 'var(--fg)', marginBottom: 8 }}>Your library is empty.</div>
+                    <div style={{ fontSize: 14 }}>Open a book or markdown from the home screen.</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ============ MORE PANEL (themes · privacy · fullscreen) ============ */}
+        {showMore && (
+          <>
+            <div onClick={() => setShowMore(false)} style={{ position: 'absolute', inset: 0, zIndex: 44 }} />
+            <div className="mdr-fade" style={{ position: 'absolute', top: 'clamp(60px,10vw,68px)', right: 'clamp(14px,4vw,26px)', zIndex: 45, width: 'min(288px,calc(100vw - 28px))', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: 18, boxShadow: '0 16px 48px rgba(0,0,0,.18)' }}>
+              <div style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 10 }}>Theme</div>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+                {BASE_THEMES.map((t) => (
+                  <button key={t} onClick={() => setTheme(t)} title={t[0].toUpperCase() + t.slice(1)} style={{ flex: 1, height: 40, borderRadius: 10, cursor: 'pointer', fontSize: 17, border: `1px solid ${theme === t ? 'var(--accent)' : 'var(--border)'}`, background: THEMES[t]['--bg'], color: THEMES[t]['--accent'] }}>{GLYPH[t]}</button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginBottom: 10 }}><span>♥ Supporter themes</span>{!supporter && <span style={{ fontSize: 10, opacity: .7 }}>· locked</span>}</div>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
+                {BONUS_THEMES.map((t) => (
+                  <button key={t} onClick={() => chooseTheme(t)} title={supporter ? t[0].toUpperCase() + t.slice(1) : 'Support Lull to unlock'} style={{ flex: 1, height: 40, borderRadius: 10, cursor: 'pointer', fontSize: 15, border: `1px solid ${theme === t ? 'var(--accent)' : 'var(--border)'}`, background: THEMES[t]['--bg'], color: THEMES[t]['--accent'], opacity: supporter ? 1 : .55 }}>{supporter ? GLYPH[t] : '🔒'}</button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                <button onClick={() => { setShowMore(false); toggleFullscreen(); }} style={moreRow}><Icon path={ICONS.chevron} size={17} /><span>{isFs ? 'Exit fullscreen' : 'Fullscreen'}</span></button>
+                <button onClick={() => { setShowMore(false); setShowPrivacy(true); }} style={moreRow}><Icon path={ICONS.lock} size={17} /><span>Privacy &amp; your data</span></button>
+                <button onClick={() => { setShowMore(false); openSupport(); }} style={moreRow}><Icon path={ICONS.coffee} size={17} /><span>{supporter ? 'You support Lull ♥' : 'Support Lull'}</span></button>
+              </div>
+            </div>
+          </>
         )}
 
         {/* ============ READER ============ */}

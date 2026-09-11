@@ -120,12 +120,47 @@ export function openEpub(u8) {
     .filter((x) => x && /html|xml/.test(x.type))
     .map((x) => resolvePath(opfPath, x.href.split('#')[0]));
 
+  // Cover image: EPUB2 puts <meta name="cover" content="item-id"> in metadata;
+  // EPUB3 flags a manifest item with properties="cover-image". Fall back to the
+  // first image whose id/href hints "cover". Path is resolved but not inflated —
+  // loadCover() decompresses it on demand.
+  let coverPath = null;
+  try {
+    let href = null;
+    const metaCover = opf.querySelector('metadata > meta[name="cover"]');
+    if (metaCover && manifest[metaCover.getAttribute('content')]) href = manifest[metaCover.getAttribute('content')].href;
+    if (!href) {
+      for (const it of opf.querySelectorAll('manifest > item')) {
+        if (/\bcover-image\b/.test(it.getAttribute('properties') || '')) { href = it.getAttribute('href'); break; }
+      }
+    }
+    if (!href) {
+      for (const id in manifest) {
+        const m = manifest[id];
+        if (/^image\//.test(m.type) && /cover/i.test(id + ' ' + (m.href || ''))) { href = m.href; break; }
+      }
+    }
+    if (href) coverPath = resolvePath(opfPath, href.split('#')[0]);
+  } catch { /* cover is best-effort */ }
+
   const meta = opf.querySelector('metadata');
   return {
     title: dcText(meta, 'title'),
     author: dcText(meta, 'creator'),
+    coverPath,
     spine: spinePaths.map((path, i) => ({ path, label: labels[path] || 'Section ' + (i + 1) })),
   };
+}
+
+// Decompress just the cover image and return an object-URL for it (or null).
+// Caller revokes the URL when done.
+export function loadCover(u8, path) {
+  if (!path) return null;
+  const files = inflate(u8, (n) => n === path);
+  const bytes = files[path];
+  if (!bytes) return null;
+  const ext = (path.split('.').pop() || '').toLowerCase();
+  return URL.createObjectURL(new Blob([bytes], { type: IMG_MIME[ext] || 'application/octet-stream' }));
 }
 
 // Plain text of one chapter (excerpt/word-count). Inflates only that chapter.
