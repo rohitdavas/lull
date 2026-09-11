@@ -73,11 +73,7 @@ function hexLum(hex) {
 // ---- home-screen shared styles ----
 const topBarBtn = { height: 42, display: 'inline-flex', alignItems: 'center', gap: 9, padding: '0 14px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', fontSize: 14 };
 const countPill = { fontSize: 11.5, fontWeight: 600, lineHeight: 1, padding: '3px 7px', borderRadius: 999, background: 'color-mix(in srgb, var(--accent) 16%, transparent)', color: 'var(--accent)' };
-const homeAction = { flex: '1 1 150px', maxWidth: 210, minWidth: 138, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '22px 16px', borderRadius: 18, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', textAlign: 'center' };
-const homeActionIcon = { width: 'clamp(42px,11vw,52px)', height: 'clamp(42px,11vw,52px)', borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'color-mix(in srgb, var(--accent) 13%, transparent)', color: 'var(--accent)' };
-const recentTile = { display: 'flex', alignItems: 'center', gap: 'clamp(16px,3vw,22px)', width: '100%', maxWidth: 520, padding: 16, borderRadius: 20, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--fg)', cursor: 'pointer', textAlign: 'left', boxShadow: '0 14px 40px -22px rgba(0,0,0,.55)' };
-const coverBox = { width: 86, height: 120, flexShrink: 0, borderRadius: 10, overflow: 'hidden', background: 'color-mix(in srgb, var(--accent) 18%, var(--bg))', boxShadow: '0 8px 20px -10px rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
-const moreRow = { display: 'flex', alignItems: 'center', gap: 11, width: '100%', textAlign: 'left', border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, padding: '10px 8px', borderRadius: 9 };
+const moreRow ={ display: 'flex', alignItems: 'center', gap: 11, width: '100%', textAlign: 'left', border: 'none', background: 'transparent', color: 'var(--fg)', cursor: 'pointer', fontSize: 14, padding: '10px 8px', borderRadius: 9 };
 
 function load(k, fb) {
   try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; }
@@ -940,29 +936,29 @@ export default function App() {
             </div>
 
             {/* centred hero: wordmark · recent book · three actions */}
-            <div style={{ flex: 1, width: '100%', maxWidth: 720, margin: '0 auto', padding: '8px clamp(20px,5vw,32px) 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(26px,4.5vh,44px)' }}>
+            <div className="home-hero">
               <div style={{ textAlign: 'center' }}>
-                <h1 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 500, fontSize: 'clamp(34px,6vw,50px)', lineHeight: 1, letterSpacing: '-.025em', margin: 0 }}>Lull</h1>
-                <div style={{ fontSize: 12, letterSpacing: '.18em', textTransform: 'uppercase', color: 'var(--fg-soft)', marginTop: 9 }}>Where I left off</div>
+                <h1 className="home-wordmark">Lull</h1>
+                <div className="home-tagline">Where I left off</div>
               </div>
 
               {recentCard && recentPost && (
-                <button onClick={() => openPost(recentCard.id)} className="mdr-home-action" style={recentTile}>
-                  <div style={coverBox}>
+                <button onClick={() => openPost(recentCard.id)} className="mdr-home-action home-recent">
+                  <span className="home-recent__cover">
                     {recentCover
-                      ? <img src={recentCover} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                      : <span style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 34, fontWeight: 500, color: 'var(--accent)' }}>{(recentPost.title || '?').trim().charAt(0).toUpperCase()}</span>}
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600, marginBottom: 7 }}>{recentCard.sourceLabel}{recentCard.done ? ' · Finished' : ''}</div>
-                    <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 'clamp(20px,3.4vw,25px)', lineHeight: 1.2, letterSpacing: '-.01em', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{recentCard.title}</div>
-                    {recentPost.author ? <div style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 14.5, fontStyle: 'italic', color: 'var(--fg-soft)', marginTop: 4 }}>{recentPost.author}</div> : null}
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 12, fontSize: 13, fontWeight: 500, color: 'var(--accent)' }}>
-                      <span>{recentCard.done ? 'Read again' : /^Resume/.test(recentCard.meta) ? 'Continue' : 'Start reading'}</span>
-                      <Icon path={ICONS.chevron} size={16} />
-                      <span style={{ color: 'var(--fg-soft)', fontWeight: 400 }}>· {recentCard.meta}</span>
-                    </div>
-                  </div>
+                      ? <img src={recentCover} alt="" />
+                      : <span className="home-recent__mono">{(recentPost.title || '?').trim().charAt(0).toUpperCase()}</span>}
+                  </span>
+                  <span className="home-recent__body">
+                    <span className="home-recent__kicker">{recentCard.sourceLabel}{recentCard.done ? ' · Finished' : ''}</span>
+                    <span className="home-recent__title">{recentCard.title}</span>
+                    {recentPost.author ? <span className="home-recent__author">{recentPost.author}</span> : null}
+                    <span className="home-recent__meta">
+                      <span style={{ color: 'var(--accent)', fontWeight: 500 }}>{recentCard.done ? 'Read again' : /^Resume/.test(recentCard.meta) ? 'Continue' : 'Start reading'}</span>
+                      <Icon path={ICONS.chevron} size={15} />
+                      <span className="home-recent__metasub">· {recentCard.meta}</span>
+                    </span>
+                  </span>
                 </button>
               )}
               {!recentCard && blogsLoaded && (
@@ -972,21 +968,18 @@ export default function App() {
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: 'clamp(10px,2vw,16px)', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
-                <button onClick={openEpubPicker} className="mdr-home-action" style={homeAction}>
-                  <span style={homeActionIcon}><Icon path={ICONS.book} size="clamp(21px,5.5vw,25px)" /></span>
-                  <span style={{ fontSize: 15, fontWeight: 600 }}>Open EPUB</span>
-                  <span style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>A book file</span>
+              <div className="home-actions">
+                <button onClick={openEpubPicker} className="mdr-home-action home-action">
+                  <span className="home-action__icon"><Icon path={ICONS.book} size="clamp(20px,5.4vw,24px)" /></span>
+                  <span className="home-action__text"><span className="home-action__label">Open EPUB</span><span className="home-action__sub">A book file</span></span>
                 </button>
-                <button onClick={openMarkdown} className="mdr-home-action" style={homeAction}>
-                  <span style={homeActionIcon}><Icon path={ICONS.doc} size="clamp(21px,5.5vw,25px)" /></span>
-                  <span style={{ fontSize: 15, fontWeight: 600 }}>Open Markdown</span>
-                  <span style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>Paste, or a .md / .txt</span>
+                <button onClick={openMarkdown} className="mdr-home-action home-action">
+                  <span className="home-action__icon"><Icon path={ICONS.doc} size="clamp(20px,5.4vw,24px)" /></span>
+                  <span className="home-action__text"><span className="home-action__label">Open Markdown</span><span className="home-action__sub">Paste, or a .md / .txt</span></span>
                 </button>
-                <button onClick={openSupport} className="mdr-home-action" style={{ ...homeAction, borderColor: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, var(--surface))' }}>
-                  <span style={{ ...homeActionIcon, background: 'var(--accent)', color: 'var(--surface)' }}><Icon path={ICONS.coffee} size="clamp(21px,5.5vw,25px)" /></span>
-                  <span style={{ fontSize: 15, fontWeight: 600 }}>{supporter ? 'You support Lull' : 'Buy me a coffee'}</span>
-                  <span style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>{supporter ? 'Thank you ♥' : 'Keep Lull going'}</span>
+                <button onClick={openSupport} className="mdr-home-action home-action home-action--accent">
+                  <span className="home-action__icon"><Icon path={ICONS.coffee} size="clamp(20px,5.4vw,24px)" /></span>
+                  <span className="home-action__text"><span className="home-action__label">{supporter ? 'You support Lull' : 'Buy me a coffee'}</span><span className="home-action__sub">{supporter ? 'Thank you ♥' : 'Keep Lull going'}</span></span>
                 </button>
               </div>
             </div>
