@@ -1,0 +1,87 @@
+// A book rendered as a real CSS 3D cuboid — cover, spine, page block — with
+// thickness driven by the asset's page estimate and a ribbon bookmark whose
+// depth tracks reading progress. No WebGL: pure transforms, cheap and tiny.
+
+import { useRef, useState } from 'react';
+
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+function dims(asset, size) {
+  const H = size;
+  const W = Math.round(size * 0.66);
+  const pages = (asset && asset.pages) || 120;
+  const D = Math.round(H * clamp(0.12 + pages / 1400, 0.12, 0.42));
+  const hsl = asset && asset.hsl;
+  const spine = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.3, 0.5) * 100)}% 30%)` : '#5b4a36';
+  const back = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.25, 0.45) * 100)}% 22%)` : '#463a2a';
+  return { H, W, D, spine, back };
+}
+
+export function Book3D({ asset, title, size = 120, rx = 6, ry = -32, bookmark = null }) {
+  const { H, W, D, spine, back } = dims(asset, size);
+  const vars = { width: W, height: H, '--w': W + 'px', '--h': H + 'px', '--d': D + 'px', '--spine': spine, '--back': back };
+  const p = bookmark == null ? null : clamp(bookmark, 0.02, 0.98);
+  return (
+    <div className="book3d-stage" style={vars}>
+      <div className="book3d" style={{ transform: `rotateX(${rx}deg) rotateY(${ry}deg)` }}>
+        <div className="book3d__face book3d__face--front">
+          {asset && asset.thumb ? <img src={asset.thumb} alt="" draggable="false" /> : null}
+        </div>
+        <div className="book3d__face book3d__face--back" />
+        <div className="book3d__face book3d__face--spine">
+          {D >= 22 ? <span className="book3d__spine-txt">{title}</span> : null}
+        </div>
+        <div className="book3d__face book3d__face--fore" />
+        <div className="book3d__face book3d__face--top" />
+        <div className="book3d__face book3d__face--bottom" />
+        {p != null && (
+          <div className="book3d__ribbon" style={{ transform: `translateX(-50%) translateZ(calc(var(--d)/2 - var(--d) * ${p}))` }} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// View-only overlay: a big book you can drag to spin. Reading starts elsewhere.
+export function Book3DViewer({ post, asset, pct, onClose }) {
+  const [rx, setRx] = useState(12);
+  const [ry, setRy] = useState(-38);
+  const drag = useRef(null);
+  const size = typeof window !== 'undefined' && window.innerWidth < 480 ? 250 : 320;
+
+  const onDown = (e) => {
+    drag.current = { x: e.clientX, y: e.clientY, rx, ry };
+    e.currentTarget.setPointerCapture && e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    setRy(d.ry + (e.clientX - d.x) * 0.5);
+    setRx(clamp(d.rx - (e.clientY - d.y) * 0.4, -78, 78));
+  };
+  const onUp = () => { drag.current = null; };
+
+  return (
+    <div className="book3d-viewer" onClick={onClose}>
+      <button className="book3d-viewer__close" onClick={onClose} aria-label="Close">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+      <div
+        className="book3d-viewer__pit"
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+      >
+        <Book3D asset={asset} title={post.title} size={size} rx={rx} ry={ry} bookmark={pct} />
+        <div className="book3d-viewer__shadow" />
+      </div>
+      <div className="book3d-viewer__caption" onClick={(e) => e.stopPropagation()}>
+        <div className="book3d-viewer__title">{post.title}</div>
+        {post.author ? <div className="book3d-viewer__author">{post.author}</div> : null}
+        <div className="book3d-viewer__hint">Drag to turn · {pct >= 0.985 ? 'Finished' : pct > 0.01 ? Math.round(pct * 100) + '% read' : 'Not started'}</div>
+      </div>
+    </div>
+  );
+}

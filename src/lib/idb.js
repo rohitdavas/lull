@@ -30,3 +30,9 @@ function tx(mode, fn) {
 export const idbPutBlob = (key, blob) => tx('readwrite', (s) => s.put(blob, key));
 export const idbGetBlob = (key) => tx('readonly', (s) => s.get(key));
 export const idbDeleteBlob = (key) => tx('readwrite', (s) => s.delete(key));
+
+// Generic aliases — the store holds any structured-clonable value (used for the
+// small 3D "book asset" records: a downscaled cover thumbnail + colour + pages).
+export const idbPut = idbPutBlob;
+export const idbGet = idbGetBlob;
+export const idbDel = idbDeleteBlob;

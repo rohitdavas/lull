@@ -21,7 +21,7 @@ function rgbToHsl(r, g, b) {
 // Bucket pixels by hue, weight each bucket by saturation × population, and pick
 // the strongest — that finds the cover's signature colour rather than the muddy
 // average. Falls back to the plain average for near-greyscale covers.
-function dominant(data) {
+export function dominantFromImageData(data) {
   const buckets = new Array(24).fill(null).map(() => ({ n: 0, w: 0, h: 0, s: 0, l: 0 }));
   let anyR = 0, anyG = 0, anyB = 0, anyN = 0;
   for (let i = 0; i < data.length; i += 4) {
@@ -58,7 +58,7 @@ export function coverColor(url) {
         c.width = w; c.height = h;
         const ctx = c.getContext('2d', { willReadFrequently: true });
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(dominant(ctx.getImageData(0, 0, w, h).data));
+        resolve(dominantFromImageData(ctx.getImageData(0, 0, w, h).data));
       } catch { resolve(null); }
     };
     img.onerror = () => resolve(null);

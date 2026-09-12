@@ -10,9 +10,11 @@ import {
   slug,
 } from './lib/markdown.js';
 import { rangeOffsets, applyHighlights, unwrapHighlight, exportWithHighlights } from './lib/highlight.js';
-import { openEpub, chapterText, loadChapter, loadCover, resolveTocLink } from './lib/epub.js';
+import { openEpub, chapterText, loadChapter, resolveTocLink } from './lib/epub.js';
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
-import { coverColor, accentForTheme } from './lib/cover.js';
+import { accentForTheme } from './lib/cover.js';
+import { buildAsset, deleteAsset } from './lib/bookAsset.js';
+import { Book3D, Book3DViewer } from './Book3D.jsx';
 import { SUPPORT, isSupporter, redeemSupporterCode } from './support.js';
 
 const THEMES = {
@@ -112,9 +114,10 @@ export default function App() {
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false); // left slide-over with all books
   const [showMore, setShowMore] = useState(false);       // top-right settings panel
-  const [coverColors, setCoverColors] = useState(() => load('mdreader.coverColors', {}) || {}); // id -> {h,s,l}
-  const [recentCover, setRecentCover] = useState(null);  // object-URL for the home tile
-  const coverUrlCacheRef = useRef({}); // id -> object-URL, kept for the session
+  const [assets, setAssets] = useState({});          // id -> { thumb, hsl, pages } (the 3D "Lull cover")
+  const [genProgress, setGenProgress] = useState(null); // { done, total } while building assets
+  const [viewerId, setViewerId] = useState(null);    // book shown in the 3D viewer
+  const genRef = useRef({ running: false, done: new Set() });
   const [dataLossDismissed, setDataLossDismissed] = useState(() => !!load('mdreader.dismissedDataLoss', false));
   const [showSupport, setShowSupport] = useState(false);
   const [supporter, setSupporter] = useState(() => isSupporter());
@@ -235,10 +238,43 @@ export default function App() {
   useEffect(() => { save('mdreader.posts', userPosts); }, [userPosts]);
   useEffect(() => { save('mdreader.collections', collections); }, [collections]);
   useEffect(() => { save('mdreader.highlights', highlights); }, [highlights]);
-  useEffect(() => { save('mdreader.coverColors', coverColors); }, [coverColors]);
   useEffect(() => { const t = setTimeout(() => save('mdreader.progress', progress), 350); return () => clearTimeout(t); }, [progress]);
-  // Revoke any cover object-URLs held for the session on unmount.
-  useEffect(() => () => { Object.values(coverUrlCacheRef.current).forEach((u) => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }); }, []);
+
+  // ---- background generation of the 3D "Lull cover" assets ----
+  // Non-blocking: builds one book at a time (cached in IndexedDB after the
+  // first pass), most-recently-read first so the shelf/home fill in early.
+  useEffect(() => {
+    if (!blogsLoaded) return;
+    const g = genRef.current;
+    if (g.running) return;
+    const pending = allPosts
+      .filter((p) => !g.done.has(p.id))
+      .sort((a, b) => ((progressRef.current[b.id]?.lastRead || b.createdAt || 0) - (progressRef.current[a.id]?.lastRead || a.createdAt || 0)));
+    if (!pending.length) return;
+    g.running = true;
+    let cancelled = false;
+    (async () => {
+      let done = 0, builtAny = false;
+      const total = pending.length;
+      for (const post of pending) {
+        if (cancelled) break;
+        try {
+          const asset = await buildAsset(post, epubBlobFor);
+          if (cancelled) break;
+          setAssets((prev) => ({ ...prev, [post.id]: asset }));
+          if (asset.built) builtAny = true;
+        } catch { /* skip this book */ }
+        g.done.add(post.id);
+        done++;
+        if (builtAny) setGenProgress({ done, total }); // only surface real work, not cache hits
+        await new Promise((r) => setTimeout(r, 20)); // yield to keep the UI responsive
+      }
+      if (!cancelled) setGenProgress(null);
+      g.running = false;
+    })();
+    return () => { cancelled = true; g.running = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blogsLoaded, allPosts]);
 
   // ---- reader (markdown / blog): fetch if needed + progressively render ----
   useEffect(() => {
@@ -796,7 +832,11 @@ export default function App() {
     setUserPosts((prev) => prev.filter((p) => p.id !== id));
     setProgress((prev) => { const n = { ...prev }; delete n[id]; return n; });
     setCollections((prev) => prev.map((f) => ({ ...f, items: f.items.filter((x) => x !== id) })));
+    deleteAsset(id); genRef.current.done.delete(id);
+    setAssets((prev) => { const n = { ...prev }; delete n[id]; return n; });
+    if (viewerId === id) setViewerId(null);
   };
+  const openViewer = (id) => { setViewerId(id); };
 
   // ---- collections (Kindle-style folders) ----
   const createCollection = (name, addPostId) => {
@@ -843,7 +883,7 @@ export default function App() {
       } else if (done) meta = rt + ' min · read';
       else if (started) meta = 'Resume · ' + Math.max(1, Math.ceil(rt * (1 - pct))) + ' min left';
       else meta = rt + ' min read';
-      return { id: p.id, title: p.title, excerpt: postExcerpt(p), sourceLabel: sourceLabel(p), meta, pctStr: Math.round(pct * 100) + '%', done, isUser: p.source === 'user' };
+      return { id: p.id, title: p.title, excerpt: postExcerpt(p), sourceLabel: sourceLabel(p), meta, pct, pctStr: Math.round(pct * 100) + '%', done, isUser: p.source === 'user' };
     });
 
   const shownCollections = [...blogCollections, ...collections];
@@ -863,39 +903,15 @@ export default function App() {
   const isEpubReader = !!(cur && cur.format === 'epub');
   const chapterCount = epubDoc ? epubDoc.count : 0;
 
-  // ---- home screen: the most-recent book + a cover-derived accent ----
+  // ---- home screen: recent book, shelf & cover-derived accent (from assets) ----
   const recentCard = cards[0] || null;
   const recentPost = recentCard ? findPost(recentCard.id) : null;
   const recentId = recentCard ? recentCard.id : null;
+  const recentAsset = recentId ? assets[recentId] : null;
   const isDarkTheme = hexLum(THEMES[theme]['--bg']) < 0.42;
-  const homeAccent = (recentId && coverColors[recentId]) ? accentForTheme(coverColors[recentId], isDarkTheme) : null;
-
-  // Load the recent book's cover (image for the tile) and, once, its accent colour.
-  useEffect(() => {
-    let cancelled = false;
-    setRecentCover(null);
-    if (view !== 'library' || !recentPost || recentPost.format !== 'epub') return;
-    const id = recentPost.id;
-    const grabColor = (url) => { if (coverColors[id]) return; coverColor(url).then((hsl) => { if (!cancelled && hsl) setCoverColors((prev) => ({ ...prev, [id]: hsl })); }); };
-    const cached = coverUrlCacheRef.current[id];
-    if (cached) { setRecentCover(cached); grabColor(cached); return; }
-    (async () => {
-      try {
-        const blob = await epubBlobFor(recentPost);
-        const u8 = new Uint8Array(await blob.arrayBuffer());
-        const book = openEpub(u8);
-        if (cancelled || !book.coverPath) return;
-        const url = loadCover(u8, book.coverPath);
-        if (!url) return;
-        if (cancelled) { URL.revokeObjectURL(url); return; }
-        coverUrlCacheRef.current[id] = url;
-        setRecentCover(url);
-        grabColor(url);
-      } catch { /* covers are best-effort */ }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, recentId]);
+  const homeAccent = (recentAsset && recentAsset.hsl) ? accentForTheme(recentAsset.hsl, isDarkTheme) : null;
+  const viewerCard = viewerId ? cards.find((c) => c.id === viewerId) : null;
+  const viewerPost = viewerId ? findPost(viewerId) : null;
 
   const rootStyle = { ...THEMES[theme], '--reader-fs': fontSize + 'px', '--reader-w': lineWidth + 'ch', height: '100dvh', minHeight: '100%', background: 'var(--bg)' };
 
@@ -919,6 +935,19 @@ export default function App() {
           <div style={{ position: 'fixed', left: '50%', bottom: 28, transform: 'translateX(-50%)', zIndex: 70, background: 'var(--fg)', color: 'var(--bg)', padding: '10px 18px', borderRadius: 999, fontSize: 13.5, boxShadow: '0 8px 28px rgba(0,0,0,.28)', maxWidth: 'calc(100vw - 32px)', textAlign: 'center' }}>{notice}</div>
         )}
 
+        {/* ---- 3D book viewer (view-only) ---- */}
+        {viewerId && viewerPost && (
+          <Book3DViewer post={viewerPost} asset={assets[viewerId]} pct={viewerCard ? viewerCard.pct : 0} onClose={() => setViewerId(null)} />
+        )}
+
+        {/* ---- floating "building 3D covers" progress (non-blocking) ---- */}
+        {genProgress && genProgress.total > 0 && (
+          <div className="book-gen">
+            <span>Preparing books · {genProgress.done}/{genProgress.total}</span>
+            <span className="book-gen__bar"><i style={{ width: Math.round((genProgress.done / genProgress.total) * 100) + '%' }} /></span>
+          </div>
+        )}
+
         {/* ============ HOME ============ */}
         {view === 'library' && (
           <div className="mdr-scroll" style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', transition: 'background .5s ease', ...(homeAccent ? { '--accent': homeAccent } : {}), background: homeAccent ? `linear-gradient(180deg, color-mix(in srgb, ${homeAccent} 13%, var(--bg)) 0%, var(--bg) 46%)` : 'var(--bg)' }}>
@@ -935,6 +964,22 @@ export default function App() {
               </button>
             </div>
 
+            {/* 3D shelf: scroll horizontally, tap a book to view it in 3D */}
+            {cards.length > 0 && (
+              <div className="shelf" style={{ flexShrink: 0 }}>
+                <div className="shelf__scroll">
+                  <div className="shelf__row">
+                    {cards.map((c) => (
+                      <button key={c.id} className="shelf__book" onClick={() => openViewer(c.id)} title={c.title}>
+                        <Book3D asset={assets[c.id]} title={c.title} size={94} rx={5} ry={-30} />
+                        <span className="shelf__title">{c.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* centred hero: wordmark · recent book · three actions */}
             <div className="home-hero">
               <div style={{ textAlign: 'center' }}>
@@ -945,8 +990,8 @@ export default function App() {
               {recentCard && recentPost && (
                 <button onClick={() => openPost(recentCard.id)} className="mdr-home-action home-recent">
                   <span className="home-recent__cover">
-                    {recentCover
-                      ? <img src={recentCover} alt="" />
+                    {recentAsset && recentAsset.thumb
+                      ? <img src={recentAsset.thumb} alt="" />
                       : <span className="home-recent__mono">{(recentPost.title || '?').trim().charAt(0).toUpperCase()}</span>}
                   </span>
                   <span className="home-recent__body">
@@ -1019,24 +1064,18 @@ export default function App() {
                 )}
 
                 {visibleCards.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,240px),1fr))', gap: 14 }}>
+                  <div className="calibre-grid">
                     {visibleCards.map((c) => (
-                      <div key={c.id} style={{ position: 'relative', border: '1px solid var(--border)', background: 'var(--surface)', borderRadius: 14, overflow: 'hidden' }}>
-                        <div onClick={() => openPost(c.id)} style={{ cursor: 'pointer', padding: '20px 20px 16px', minHeight: 150, display: 'flex', flexDirection: 'column' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                            <span style={{ fontSize: 10.5, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 600 }}>{c.sourceLabel}</span>
-                            {c.done && <span style={{ fontSize: 10.5, color: 'var(--fg-soft)' }}>· Finished</span>}
-                          </div>
-                          <h2 style={{ fontFamily: 'Newsreader,Georgia,serif', fontWeight: 600, fontSize: 20, lineHeight: 1.22, letterSpacing: '-.01em', margin: '0 0 8px', paddingRight: 40 }}>{c.title}</h2>
-                          <p style={{ fontFamily: 'Newsreader,Georgia,serif', fontSize: 14, lineHeight: 1.5, color: 'var(--fg-soft)', margin: '0 0 14px', flex: 1, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{c.excerpt}</p>
-                          <div style={{ fontSize: 12.5, color: 'var(--fg-soft)' }}>{c.meta}</div>
-                        </div>
-                        <div style={{ height: 3, background: 'var(--border)' }}><div style={{ height: '100%', width: c.pctStr, background: 'var(--accent)', transition: 'width .3s ease' }} /></div>
-                        <button onClick={(e) => { e.stopPropagation(); setNewCollName(''); setCollModal({ postId: c.id }); }} title="Add to collection" style={{ position: 'absolute', top: 12, right: c.isUser ? 44 : 12, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: collectionsOf(c.id) ? 'var(--accent)' : 'var(--fg-soft)', cursor: 'pointer', fontSize: 13, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📁</button>
-                        {c.isUser && (
-                          <button onClick={(e) => { e.stopPropagation(); delPost(c.id); }} title="Remove" style={{ position: 'absolute', top: 12, right: 12, width: 26, height: 26, borderRadius: 999, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg-soft)', cursor: 'pointer', fontSize: 14, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
-                        )}
-                      </div>
+                      <button key={c.id} className="calibre-cell" onClick={() => openPost(c.id)} title={c.title}>
+                        <span className="calibre-cell__cover">
+                          {assets[c.id] && assets[c.id].thumb
+                            ? <img src={assets[c.id].thumb} alt={c.title} />
+                            : <span style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', fontFamily: 'Newsreader,Georgia,serif', fontSize: 26, color: 'var(--fg-soft)' }}>{(c.title || '?').trim().charAt(0).toUpperCase()}</span>}
+                        </span>
+                        <span className="calibre-cell__bar"><i style={{ width: c.pctStr }} /></span>
+                        <span onClick={(e) => { e.stopPropagation(); setNewCollName(''); setCollModal({ postId: c.id }); }} title="Add to collection" className="calibre-cell__folder" style={collectionsOf(c.id) ? { display: 'flex', background: 'var(--accent)' } : undefined}>📁</span>
+                        {c.isUser && <span onClick={(e) => { e.stopPropagation(); delPost(c.id); }} title="Remove" className="calibre-cell__x">×</span>}
+                      </button>
                     ))}
                   </div>
                 )}
