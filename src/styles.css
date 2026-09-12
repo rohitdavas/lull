@@ -68,16 +68,18 @@ input[type=range] { accent-color: var(--accent); }
 .book3d { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .1s ease-out; }
 .book3d__face { position: absolute; top: 50%; left: 50%; overflow: hidden; }
 .book3d__face--front, .book3d__face--back { width: var(--w); height: var(--h); }
-.book3d__face--front { transform: translate(-50%,-50%) translateZ(calc(var(--d) / 2)); background: var(--back); border-radius: 1px 3px 3px 1px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.18), inset 3px 0 6px rgba(0,0,0,.22); }
+.book3d__face--front { transform: translate(-50%,-50%) translateZ(calc(var(--d) / 2)); background: var(--spine); border-radius: 1px 3px 3px 1px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.18), inset 3px 0 6px rgba(0,0,0,.22); }
 .book3d__face--front img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.book3d__face--back { transform: translate(-50%,-50%) rotateY(180deg) translateZ(calc(var(--d) / 2)); background: var(--back); border-radius: 3px 1px 1px 3px; }
+.book3d__face--back { transform: translate(-50%,-50%) rotateY(180deg) translateZ(calc(var(--d) / 2)); background: var(--accentc); border-radius: 3px 1px 1px 3px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
 .book3d__face--spine, .book3d__face--fore { width: var(--d); height: var(--h); }
-.book3d__face--spine { transform: translate(-50%,-50%) rotateY(-90deg) translateZ(calc(var(--w) / 2)); background: linear-gradient(90deg, rgba(0,0,0,.32), rgba(255,255,255,.08) 14%, rgba(0,0,0,0) 26%, rgba(0,0,0,.28)), var(--spine); display: flex; align-items: center; justify-content: center; }
+.book3d__face--spine { transform: translate(-50%,-50%) rotateY(-90deg) translateZ(calc(var(--w) / 2)); background: var(--spine); display: flex; align-items: center; justify-content: center; position: absolute; }
+.book3d__spine-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.book3d__face--spine::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.42), rgba(255,255,255,.16) 15%, rgba(0,0,0,0) 34%, rgba(0,0,0,.36)); pointer-events: none; }
 .book3d__face--fore { transform: translate(-50%,-50%) rotateY(90deg) translateZ(calc(var(--w) / 2)); background: repeating-linear-gradient(0deg, #efe7d5, #efe7d5 1px, #d8ccb2 1px, #d8ccb2 2.5px); }
 .book3d__face--top, .book3d__face--bottom { width: var(--w); height: var(--d); }
 .book3d__face--top { transform: translate(-50%,-50%) rotateX(90deg) translateZ(calc(var(--h) / 2)); background: repeating-linear-gradient(90deg, #f2ebda, #f2ebda 1px, #dacfb4 1px, #dacfb4 3px); }
 .book3d__face--bottom { transform: translate(-50%,-50%) rotateX(-90deg) translateZ(calc(var(--h) / 2)); background: repeating-linear-gradient(90deg, #f2ebda, #f2ebda 1px, #dacfb4 1px, #dacfb4 3px); }
-.book3d__spine-txt { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 86%; font-family: Newsreader, Georgia, serif; font-weight: 500; font-size: clamp(7px, calc(var(--d) * 0.42), 13px); color: rgba(255,255,255,.9); letter-spacing: .01em; }
+.book3d__spine-txt { position: relative; z-index: 1; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 86%; font-family: Newsreader, Georgia, serif; font-weight: 500; font-size: clamp(7px, calc(var(--d) * 0.42), 13px); color: rgba(255,255,255,.95); letter-spacing: .01em; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .book3d__ribbon { position: absolute; top: calc(var(--h) * -0.14); left: 50%; width: clamp(7px, calc(var(--w) * 0.1), 15px); height: calc(var(--h) * 0.46); background: var(--accent); box-shadow: 0 2px 5px rgba(0,0,0,.35); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); }
 
 /* ============ 3D book viewer (view-only) ============ */

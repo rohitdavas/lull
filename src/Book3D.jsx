@@ -13,22 +13,25 @@ function dims(asset, size) {
   const D = Math.round(H * clamp(0.12 + pages / 1400, 0.12, 0.42));
   const hsl = asset && asset.hsl;
   const spine = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.3, 0.5) * 100)}% 30%)` : '#5b4a36';
-  const back = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.25, 0.45) * 100)}% 22%)` : '#463a2a';
-  return { H, W, D, spine, back };
+  // Back cover = the cover's accent colour (vivid, mid-toned).
+  const accent = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.4, 0.72) * 100)}% 46%)` : '#7d6142';
+  return { H, W, D, spine, accent };
 }
 
 export function Book3D({ asset, title, size = 120, rx = 6, ry = -32, bookmark = null }) {
-  const { H, W, D, spine, back } = dims(asset, size);
-  const vars = { width: W, height: H, '--w': W + 'px', '--h': H + 'px', '--d': D + 'px', '--spine': spine, '--back': back };
+  const { H, W, D, spine, accent } = dims(asset, size);
+  const vars = { width: W, height: H, '--w': W + 'px', '--h': H + 'px', '--d': D + 'px', '--spine': spine, '--accentc': accent };
   const p = bookmark == null ? null : clamp(bookmark, 0.02, 0.98);
+  const thumb = asset && asset.thumb;
   return (
     <div className="book3d-stage" style={vars}>
       <div className="book3d" style={{ transform: `rotateX(${rx}deg) rotateY(${ry}deg)` }}>
         <div className="book3d__face book3d__face--front">
-          {asset && asset.thumb ? <img src={asset.thumb} alt="" draggable="false" /> : null}
+          {thumb ? <img src={thumb} alt="" draggable="false" /> : null}
         </div>
         <div className="book3d__face book3d__face--back" />
         <div className="book3d__face book3d__face--spine">
+          {thumb ? <img className="book3d__spine-img" src={thumb} alt="" draggable="false" /> : null}
           {D >= 22 ? <span className="book3d__spine-txt">{title}</span> : null}
         </div>
         <div className="book3d__face book3d__face--fore" />
