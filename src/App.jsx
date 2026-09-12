@@ -14,7 +14,7 @@ import { openEpub, chapterText, loadChapter, resolveTocLink } from './lib/epub.j
 import { idbPutBlob, idbGetBlob, idbDeleteBlob } from './lib/idb.js';
 import { accentForTheme } from './lib/cover.js';
 import { buildAsset, deleteAsset } from './lib/bookAsset.js';
-import { Book3D, Book3DViewer } from './Book3D.jsx';
+import { BookSpine, Book3DViewer } from './Book3D.jsx';
 import { SUPPORT, isSupporter, redeemSupporterCode } from './support.js';
 
 const THEMES = {
@@ -118,6 +118,8 @@ export default function App() {
   const [genProgress, setGenProgress] = useState(null); // { done, total } while building assets
   const [viewerId, setViewerId] = useState(null);    // book shown in the 3D viewer
   const genRef = useRef({ running: false, done: new Set() });
+  const shelfRef = useRef(null);                     // the shelf's horizontal scroller
+  const [shelfEdge, setShelfEdge] = useState({ l: false, r: false }); // which "more →" hints to show
   const [dataLossDismissed, setDataLossDismissed] = useState(() => !!load('mdreader.dismissedDataLoss', false));
   const [showSupport, setShowSupport] = useState(false);
   const [supporter, setSupporter] = useState(() => isSupporter());
@@ -913,6 +915,22 @@ export default function App() {
   const viewerCard = viewerId ? cards.find((c) => c.id === viewerId) : null;
   const viewerPost = viewerId ? findPost(viewerId) : null;
 
+  // Show a shelf edge-fade only when there's actually more to scroll that way,
+  // so the last spine reads as a shadow hinting "more books →".
+  const updateShelfEdge = () => {
+    const el = shelfRef.current;
+    if (!el) return;
+    const l = el.scrollLeft > 4;
+    const r = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setShelfEdge((s) => (s.l === l && s.r === r ? s : { l, r }));
+  };
+  useEffect(() => {
+    updateShelfEdge();
+    window.addEventListener('resize', updateShelfEdge);
+    return () => window.removeEventListener('resize', updateShelfEdge);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, cards.length, assets]);
+
   const rootStyle = { ...THEMES[theme], '--reader-fs': fontSize + 'px', '--reader-w': lineWidth + 'ch', height: '100dvh', minHeight: '100%', background: 'var(--bg)' };
 
   return (
@@ -964,19 +982,21 @@ export default function App() {
               </button>
             </div>
 
-            {/* 3D shelf: scroll horizontally, tap a book to view it in 3D */}
+            {/* bookshelf: spines out (tap one to view the book in 3D). Its own
+                bordered rail; edges fade so the next spine hints as a shadow. */}
             {cards.length > 0 && (
-              <div className="shelf" style={{ flexShrink: 0 }}>
-                <div className="shelf__scroll">
+              <div className="shelf">
+                <div className="shelf__scroll" ref={shelfRef} onScroll={updateShelfEdge}>
                   <div className="shelf__row">
                     {cards.map((c) => (
                       <button key={c.id} className="shelf__book" onClick={() => openViewer(c.id)} title={c.title}>
-                        <Book3D asset={assets[c.id]} title={c.title} size={94} rx={5} ry={-30} />
-                        <span className="shelf__title">{c.title}</span>
+                        <BookSpine asset={assets[c.id]} title={c.title} height={116} />
                       </button>
                     ))}
                   </div>
                 </div>
+                <span className={'shelf__fade shelf__fade--l' + (shelfEdge.l ? ' shelf__fade--on' : '')} />
+                <span className={'shelf__fade shelf__fade--r' + (shelfEdge.r ? ' shelf__fade--on' : '')} />
               </div>
             )}
 

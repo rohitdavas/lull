@@ -42,6 +42,20 @@ export function Book3D({ asset, title, size = 120, rx = 6, ry = -32, bookmark = 
   );
 }
 
+// A book seen spine-out, as it sits on a real shelf: a thin bar whose width is
+// the book's thickness (from the page estimate), with the title running down it.
+export function BookSpine({ asset, title, height = 112 }) {
+  const pages = (asset && asset.pages) || 120;
+  const width = Math.round(clamp(24 + pages / 24, 26, 52));
+  const hsl = asset && asset.hsl;
+  const spine = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.3, 0.5) * 100)}% 30%)` : '#5b4a36';
+  return (
+    <div className="spine" style={{ width, height, '--spine': spine, '--sw': width + 'px' }}>
+      <span className="spine__txt">{title}</span>
+    </div>
+  );
+}
+
 // View-only overlay: a big book you can drag to spin. Reading starts elsewhere.
 export function Book3DViewer({ post, asset, pct, onClose }) {
   const [rx, setRx] = useState(12);
