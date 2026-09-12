@@ -44,14 +44,17 @@ export function Book3D({ asset, title, size = 120, rx = 6, ry = -32, bookmark = 
 
 // A book seen spine-out, as it sits on a real shelf: a thin bar whose width is
 // the book's thickness (from the page estimate), with the title running down it.
-export function BookSpine({ asset, title, height = 112 }) {
+export function BookSpine({ asset, title, height = 116 }) {
   const pages = (asset && asset.pages) || 120;
   const width = Math.round(clamp(24 + pages / 24, 26, 52));
   const hsl = asset && asset.hsl;
   const spine = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.3, 0.5) * 100)}% 30%)` : '#5b4a36';
+  // Size the title to its length so it fits fully — big for short titles, down
+  // to a readable floor for long ones (which then wrap to extra columns).
+  const fontSize = Math.round(clamp(170 / Math.max(6, (title || '').length), 9, 15));
   return (
-    <div className="spine" style={{ width, height, '--spine': spine, '--sw': width + 'px' }}>
-      <span className="spine__txt">{title}</span>
+    <div className="spine" style={{ width, height, '--spine': spine }}>
+      <span className="spine__txt" style={{ fontSize }}>{title}</span>
     </div>
   );
 }
