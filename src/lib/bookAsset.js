@@ -5,18 +5,27 @@
 // how thick the 3D book looks. All client-side — no backend, tiny to store.
 
 import { dominantFromImageData } from './cover.js';
-import { openEpub, loadCover } from './epub.js';
+import { openEpub, loadCover, estimateTextBytes } from './epub.js';
 import { idbGet, idbPut, idbDel } from './idb.js';
 
-const VERSION = 1;
+const VERSION = 2;
 const key = (id) => 'asset:' + id;
 
-// Rough page count → drives 3D thickness. We rarely know true pages, so estimate
-// from what we have: EPUB chapters, or a markdown/blog reading time.
-export function estimatePages(post) {
-  if (post.format === 'epub') return Math.max(24, Math.round((post.chapters || 8) * 14));
-  const rt = post.readTimeMin || (post.content ? Math.max(1, Math.round(post.content.length / 1400)) : 3);
-  return Math.max(12, Math.round(rt * 2.6));
+const PAGE_BYTES = 2600; // ~one printed page as XHTML markup (text + tags)
+const PAGE_CHARS = 1800; // ~one page of plain markdown/text
+const clampPages = (n) => Math.round(Math.min(1400, Math.max(8, n)));
+
+// Page count → 3D thickness. Fast estimate from the best signal available:
+//   EPUB      → total uncompressed size of its content docs (htmlBytes), read
+//               from the zip directory without decompressing; else chapter count.
+//   markdown  → its character count; a blog not yet fetched → its reading time.
+export function estimatePages(post, htmlBytes = 0) {
+  if (post.format === 'epub') {
+    if (htmlBytes > 0) return clampPages(htmlBytes / PAGE_BYTES);
+    return clampPages((post.chapters || 8) * 14);
+  }
+  if (post.content != null) return clampPages(post.content.length / PAGE_CHARS);
+  return clampPages((post.readTimeMin || 3) * 200 / 300); // ~200 wpm read, ~300 words/page
 }
 
 // Deterministic pleasant hue from a string, for cover-less books.
@@ -108,11 +117,12 @@ export async function buildAsset(post, getBlob) {
     if (cached && cached.v === VERSION) return cached;
   } catch { /* fall through to build */ }
 
-  let thumb = null, hsl = null;
+  let thumb = null, hsl = null, htmlBytes = 0;
   if (post.format === 'epub') {
     try {
       const blob = await getBlob(post);
       const u8 = new Uint8Array(await blob.arrayBuffer());
+      htmlBytes = estimateTextBytes(u8); // fast length proxy, no decompression
       const book = openEpub(u8);
       if (book.coverPath) {
         const url = loadCover(u8, book.coverPath);
@@ -122,7 +132,7 @@ export async function buildAsset(post, getBlob) {
   }
   if (!thumb) { thumb = generatedCover(post.title, post.author, hsl); if (!hsl) hsl = { h: hashHue(post.title), s: 0.42, l: 0.3 }; }
 
-  const asset = { v: VERSION, thumb, hsl, pages: estimatePages(post), generated: post.format !== 'epub' || !hsl };
+  const asset = { v: VERSION, thumb, hsl, pages: estimatePages(post, htmlBytes), generated: post.format !== 'epub' || !hsl };
   try { await idbPut(key(post.id), asset); } catch { /* over quota / private mode — still usable in memory */ }
   return { ...asset, built: true }; // `built` is transient (not persisted) — marks fresh work
 }

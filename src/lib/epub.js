@@ -152,6 +152,41 @@ export function openEpub(u8) {
   };
 }
 
+// Fast book-length proxy: sum the *uncompressed* sizes of the content documents
+// straight from the zip's central directory — no inflation, so it's near-instant
+// regardless of book size. Returns total XHTML/HTML bytes (0 if unreadable).
+export function estimateTextBytes(u8) {
+  try {
+    const n = u8.length;
+    if (n < 22) return 0;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    // The End-Of-Central-Directory record sits at the tail, after an optional
+    // comment (≤ 65535 bytes) — scan back for its signature.
+    let eocd = -1;
+    const stop = Math.max(0, n - 22 - 65535);
+    for (let i = n - 22; i >= stop; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) return 0;
+    const count = dv.getUint16(eocd + 10, true);
+    let off = dv.getUint32(eocd + 16, true);
+    if (count === 0xffff || off === 0xffffffff) return 0; // zip64 — bail (EPUBs don't need it)
+    let total = 0;
+    for (let i = 0; i < count && off + 46 <= n; i++) {
+      if (dv.getUint32(off, true) !== 0x02014b50) break; // central-file-header signature
+      const usize = dv.getUint32(off + 24, true);
+      const fnLen = dv.getUint16(off + 28, true);
+      const exLen = dv.getUint16(off + 30, true);
+      const cmLen = dv.getUint16(off + 32, true);
+      let name = '';
+      for (let j = 0; j < fnLen; j++) name += String.fromCharCode(u8[off + 46 + j]);
+      if (/\.(x?html?|htm)$/i.test(name)) total += usize;
+      off += 46 + fnLen + exLen + cmLen;
+    }
+    return total;
+  } catch { return 0; }
+}
+
 // Decompress just the cover image and return an object-URL for it (or null).
 // Caller revokes the URL when done.
 export function loadCover(u8, path) {
