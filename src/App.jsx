@@ -460,11 +460,40 @@ export default function App() {
       }
     }
     if (e.target.closest('a, button')) return;
-    // On phones, a plain tap on the text hides/shows the chrome for full immersion.
+    if (window.getSelection && String(window.getSelection())) return; // ignore taps mid-selection
+    // Bottom-right corner → advance one paragraph (Kindle-style tap-to-page).
+    const sc = scrollRef.current;
+    if (sc) {
+      const rect = sc.getBoundingClientRect();
+      const relX = (e.clientX - rect.left) / rect.width;
+      const relY = (e.clientY - rect.top) / rect.height;
+      if (relX > 0.55 && relY > 0.66) { e.preventDefault(); nextParagraph(); return; }
+    }
+    // Otherwise, on phones a plain tap on the text hides/shows the chrome.
     if (isWide) return;
-    if (window.getSelection && String(window.getSelection())) return; // don't toggle mid-selection
     setImmersive((v) => !v);
     setShowSettings(false);
+  };
+  // Scroll the reader to the next block (paragraph, heading, list item, …).
+  // At the end of an EPUB chapter, roll on to the next chapter instead.
+  const nextParagraph = () => {
+    const sc = scrollRef.current, art = articleRef.current;
+    if (!sc || !art) return;
+    const scTop = sc.getBoundingClientRect().top;
+    const pad = 20;
+    const blocks = art.querySelectorAll('p, li, h1, h2, h3, h4, blockquote, pre, table, figure, img');
+    let target = null;
+    for (const el of blocks) {
+      if (el.getBoundingClientRect().top - scTop > pad + 8) { target = el; break; }
+    }
+    if (target) {
+      sc.scrollBy({ top: target.getBoundingClientRect().top - scTop - pad, behavior: 'smooth' });
+      return;
+    }
+    // No paragraph left below: for an EPUB, go to the next chapter; else bottom.
+    const sess = epubRef.current;
+    if (sess && chapterIdxRef.current < sess.spine.length - 1) goChapter(chapterIdxRef.current + 1);
+    else sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
   };
   const toggleContents = () => {
     if (isWide) setTocDocked((d) => !d);
