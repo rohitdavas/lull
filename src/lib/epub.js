@@ -55,6 +55,44 @@ export function resolveTocLink(spine, fromPath, href) {
   return index >= 0 ? { index, fragment } : null;
 }
 
+// A spine document's TOC label is front/back matter (not a real chapter) when it
+// starts with one of these — matched at the start so a real chapter like
+// "The Copyright Wars" isn't caught. Numbering/punctuation is stripped first.
+const MATTER_RE = [
+  /^cover/, /^(half[-\s]?title|title\s*page|title$)/, /^front\s*matter/, /^frontispiece/,
+  /^copyright/, /^imprint/, /^colophon/, /^publisher/, /^permissions?/, /^credits?/,
+  /^dedication/, /^epigraph/, /^(table\s*of\s*)?contents$/, /^contents/,
+  /^acknowledge?ments?/, /^acknowledgment/, /^about\s+(the\s+)?(author|publisher|book)/,
+  /^(also|other)\s+(books?|works?|titles?)\s+by/, /^by\s+the\s+same\s+author/,
+  /^(advance\s+)?praise\s+for/, /^reviews?$/,
+  /^index$/, /^index\s+of/, /^bibliography/, /^references?$/, /^further\s+reading/, /^sources?$/,
+  /^(end|foot)?notes?$/, /^glossary/, /^errata/, /^list\s+of\s+(illustrations|figures|tables|plates|maps)/,
+  /^appendix\s*$/, /^appendices/,
+];
+export function isFrontBackMatter(label) {
+  const s = (label || '').toLowerCase().replace(/^[^a-z]+/, '').trim();
+  return !!s && MATTER_RE.some((re) => re.test(s));
+}
+// Real chapter count. Prefer the book's own TOC entries (deduped, front/back
+// matter removed) — that's what a reader means by "chapters". Fall back to the
+// spine when there's no usable TOC (unlabelled spine docs then count as one each).
+export function countChapters(spine, labels) {
+  const vals = labels ? Object.values(labels) : [];
+  if (vals.length) {
+    const seen = new Set();
+    let c = 0;
+    for (const l of vals) {
+      const k = (l || '').toLowerCase().trim();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      if (!isFrontBackMatter(l)) c++;
+    }
+    if (c > 0) return c;
+  }
+  const n = spine.filter((s) => !isFrontBackMatter(s.label)).length;
+  return n > 0 ? n : spine.length;
+}
+
 function dcText(metaEl, name) {
   if (!metaEl) return '';
   for (const el of metaEl.getElementsByTagName('*')) {
@@ -144,11 +182,13 @@ export function openEpub(u8) {
   } catch { /* cover is best-effort */ }
 
   const meta = opf.querySelector('metadata');
+  const spine = spinePaths.map((path, i) => ({ path, label: labels[path] || 'Section ' + (i + 1) }));
   return {
     title: dcText(meta, 'title'),
     author: dcText(meta, 'creator'),
     coverPath,
-    spine: spinePaths.map((path, i) => ({ path, label: labels[path] || 'Section ' + (i + 1) })),
+    spine,
+    chapters: countChapters(spine, labels), // real chapters (front/back matter excluded)
   };
 }
 

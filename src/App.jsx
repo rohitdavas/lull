@@ -795,7 +795,8 @@ export default function App() {
         author: book.author || '',
         excerpt: firstText.replace(/\s+/g, ' ').trim().slice(0, 180) || (book.author ? 'by ' + book.author : ''),
         readTimeMin: 0, // unknown up front (lazy); shown as the book is read
-        chapters: book.spine.length,
+        chapters: book.chapters,        // real chapters (front/back matter excluded) — for display
+        sections: book.spine.length,    // all spine documents — for progress/nav math
         createdAt: Date.now(),
       };
       setNotice(null);
@@ -898,18 +899,19 @@ export default function App() {
     .map(({ p }) => {
       const pr = progress[p.id] || {};
       const rt = postReadTime(p);
-      // EPUB progress spans chapters; markdown/blog is a single scroll.
+      // EPUB progress spans all spine documents (sections); markdown is one scroll.
+      const sections = p.sections || p.chapters || 1;
       const pct = p.format === 'epub'
-        ? Math.min(1, ((pr.chapter || 0) + (pr.scroll || 0)) / Math.max(1, p.chapters || 1))
+        ? Math.min(1, ((pr.chapter || 0) + (pr.scroll || 0)) / Math.max(1, sections))
         : (pr.scroll || 0);
       const done = !!pr.done;
       const started = pct > 0.01 && !done;
       let meta;
       if (p.format === 'epub') {
-        const n = p.chapters || 0;
+        const n = p.chapters || 0; // real chapter count (front/back matter excluded)
         const chLabel = n ? n + ' chapter' + (n === 1 ? '' : 's') : 'Book';
         if (done) meta = chLabel + ' · read';
-        else if (started) meta = 'Resume · Chapter ' + ((pr.chapter || 0) + 1) + ' of ' + (n || '…');
+        else if (started) meta = 'Resume · Section ' + ((pr.chapter || 0) + 1) + ' of ' + (sections || '…');
         else meta = chLabel;
       } else if (done) meta = rt + ' min · read';
       else if (started) meta = 'Resume · ' + Math.max(1, Math.ceil(rt * (1 - pct))) + ' min left';
@@ -1239,7 +1241,7 @@ export default function App() {
                     <button onClick={() => goChapter(chapterIdx - 1)} disabled={chapterIdx <= 0} title="Previous chapter" style={{ border: 'none', background: 'transparent', color: chapterIdx <= 0 ? 'var(--border)' : 'var(--fg)', cursor: chapterIdx <= 0 ? 'default' : 'pointer', fontSize: 15, padding: '0 4px' }}>‹</button>
                     <span style={{ fontVariantNumeric: 'tabular-nums' }}>{clock}</span>
                     <span style={{ opacity: .5 }}>·</span>
-                    <span>Chapter {chapterIdx + 1} of {chapterCount || '…'}</span>
+                    <span>Section {chapterIdx + 1} of {chapterCount || '…'}</span>
                     <button onClick={() => goChapter(chapterIdx + 1)} disabled={chapterCount ? chapterIdx >= chapterCount - 1 : true} title="Next chapter" style={{ border: 'none', background: 'transparent', color: (chapterCount && chapterIdx < chapterCount - 1) ? 'var(--fg)' : 'var(--border)', cursor: (chapterCount && chapterIdx < chapterCount - 1) ? 'pointer' : 'default', fontSize: 15, padding: '0 4px' }}>›</button>
                   </>
                 ) : (

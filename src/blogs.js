@@ -52,6 +52,7 @@ export async function loadEpubIndex() {
     excerpt: m.author ? 'by ' + m.author : '',
     readTimeMin: 0,
     chapters: m.chapters || 0,
+    sections: m.sections || m.chapters || 0,
     createdAt: m.createdAt || 0,
     collection: null,
     content: null,
