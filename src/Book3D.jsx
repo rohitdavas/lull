@@ -52,11 +52,12 @@ export function BookSpine({ asset, title, height = 116 }) {
   const width = Math.round(clamp(24 + pages / 24, 26, 52));
   const hsl = asset && asset.hsl;
   const spine = hsl ? `hsl(${Math.round(hsl.h)} ${Math.round(clamp(hsl.s, 0.3, 0.5) * 100)}% 30%)` : '#5b4a36';
-  // Size the title to its length so it fits fully — big for short titles, down
-  // to a readable floor for long ones (which then wrap to extra columns).
+  // Size the title to its length — big for short titles, down to a readable
+  // floor for long ones, which then truncate rather than overflow the width.
   const fontSize = Math.round(clamp(170 / Math.max(6, (title || '').length), 9, 15));
   return (
     <div className="spine" style={{ width, height, '--spine': spine }}>
+      {asset && asset.thumb ? <img className="spine__img" src={asset.thumb} alt="" draggable="false" /> : null}
       <span className="spine__txt" style={{ fontSize }}>{title}</span>
     </div>
   );

@@ -101,9 +101,13 @@ input[type=range] { accent-color: var(--accent); }
 .shelf__row::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 9px; height: 2px; border-radius: 2px; background: var(--border); }
 .shelf__book { position: relative; display: flex; align-items: flex-end; background: none; border: none; padding: 0; cursor: pointer; }
 /* one spine */
-.spine { position: relative; flex-shrink: 0; border-radius: 2px 3px 3px 2px; background: linear-gradient(90deg, rgba(0,0,0,.34), rgba(255,255,255,.16) 15%, rgba(255,255,255,.04) 32%, rgba(0,0,0,0) 58%, rgba(0,0,0,.3)), var(--spine); box-shadow: 0 9px 18px -9px rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; overflow: hidden; transition: transform .16s ease; }
-.spine::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: 3px; right: 3px; border-left: 1px solid rgba(255,255,255,.14); border-right: 1px solid rgba(0,0,0,.2); border-radius: 2px; pointer-events: none; }
-.spine__txt { writing-mode: vertical-rl; white-space: normal; overflow: hidden; max-height: calc(100% - 14px); line-height: 1.18; text-align: center; font-family: Newsreader, Georgia, serif; font-weight: 500; color: rgba(255,255,255,.95); letter-spacing: .01em; text-shadow: 0 1px 1px rgba(0,0,0,.35); }
+.spine { position: relative; flex-shrink: 0; border-radius: 2px 3px 3px 2px; background: var(--spine); box-shadow: 0 9px 18px -9px rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; overflow: hidden; transition: transform .16s ease; }
+/* the front cover flows onto the spine as a vertical slice */
+.spine__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* rounded-spine shading over the image, doubling as a scrim for the title */
+.spine::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.62), rgba(255,255,255,.14) 14%, rgba(0,0,0,.44) 38%, rgba(0,0,0,.44) 62%, rgba(0,0,0,.62)); pointer-events: none; }
+/* one column, truncated — never overflows the spine's width */
+.spine__txt { position: relative; z-index: 1; writing-mode: vertical-rl; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: calc(100% - 16px); font-family: Newsreader, Georgia, serif; font-weight: 500; color: rgba(255,255,255,.96); letter-spacing: .01em; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
 .shelf__book:hover .spine { transform: translateY(-5px); }
 /* edge fades — hint that the shelf continues; the next spine reads as a shadow */
 .shelf__fade { position: absolute; top: 0; bottom: 0; width: clamp(22px, 7vw, 44px); pointer-events: none; z-index: 1; opacity: 0; transition: opacity .2s ease; }
