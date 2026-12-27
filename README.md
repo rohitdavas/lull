@@ -71,7 +71,7 @@ npm run build    # regenerates the manifest, outputs static files to dist/
 npm run preview  # serve the production build locally
 ```
 
-Deploy via [`netlify.toml`](netlify.toml) (build `npm run build`, publish `dist`). The static bundle also hosts on GitHub Pages, S3/CloudFront, nginx, etc. (`vite.config.js` uses a relative `base`).
+Live at **https://rohitdavas.github.io/lull/**. Every push to `main` builds and publishes `dist/` to GitHub Pages via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). `vite.config.js` uses a relative `base`, so the bundle works under `/lull/` or on any other static host. If the address changes, update `SITE_URL` in `scripts/build-manifest.mjs`, the URLs in `index.html`, and `public/robots.txt`.
 
 ## Design reference
 

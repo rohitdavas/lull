@@ -44,4 +44,4 @@ Allow: /
 User-agent: CCBot
 Allow: /
 
-Sitemap: https://lullread.netlify.app/sitemap.xml
+Sitemap: https://rohitdavas.github.io/lull/sitemap.xml

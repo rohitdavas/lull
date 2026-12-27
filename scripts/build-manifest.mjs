@@ -26,7 +26,7 @@ const MD_EXT = new Set(['.md', '.markdown', '.txt']);
 // Canonical site origin, used for the sitemap. The app has no per-post routing
 // (library and reader are in-app state, not URLs), so the site is a single
 // crawlable URL: the home page / reader.
-const SITE_URL = 'https://lullread.netlify.app/';
+const SITE_URL = 'https://rohitdavas.github.io/lull/';
 
 function splitFrontmatter(md) {
   const m = md.match(/^﻿?---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
