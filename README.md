@@ -19,8 +19,9 @@ No account. No backend. Your files stay in your browser.
 
 Most ways of reading a long file in a browser are either an editor, a cloud library that wants an account, or a tab full of toolbars. Lull only does the reading part: drop in a book or a note, read it in good typography, close the tab, and come back to the same line.
 
-- **Nothing is uploaded.** Files are read and stored locally. There are no analytics and no sign-up. (The page does load its serif font from Google Fonts.)
+- **Nothing is uploaded.** Files are read and stored locally. There are no analytics and no sign-up.
 - **Nothing to install.** Open the link. Add it to your home screen if you want it to behave like an app.
+- **Works offline.** After the first visit, the app, the sample books and your own library open with no connection.
 - **Small.** A static React app with a handful of dependencies, easy to read and to self-host.
 
 <table>
@@ -72,7 +73,7 @@ Put Markdown files in [`public/blogs/`](public/blogs/) and they appear in the li
 ## Good to know
 
 - Your library lives in this browser only. It does not sync, and clearing browser data erases it.
-- Lull needs a connection to load the page itself. Full offline support is on the wish list.
+- Lull needs a connection for the first visit; after that it opens offline. New versions are picked up the next time you load it online. Looking up a word still needs a connection, and whether read aloud works offline depends on your browser's voices.
 
 ## Contributing
 
