@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Lull — a quiet markdown reader that picks up where you left off.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "manifest": "node scripts/build-manifest.mjs",

@@ -76,3 +76,7 @@ Live at **https://rohitdavas.github.io/lull/**. Every push to `main` builds and 
 ## Design reference
 
 The original design prototype lives in [`design/`](design/) (`Reader.dc.html` + `support.js`) — reference only, not part of the build.
+
+## License
+
+[MIT](LICENSE)
