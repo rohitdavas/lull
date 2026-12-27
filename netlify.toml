@@ -1,22 +1,14 @@
-# Netlify deploy config for Lull (Vite + React static SPA).
-#
-# `npm run build` regenerates public/blogs/manifest.json (prebuild hook) and
-# builds to dist/. Blogs are plain static files served at /blogs/*, fetched by
-# the app at runtime — no bundling, no database.
+# Lull moved to GitHub Pages: https://rohitdavas.github.io/lull/
+# (deployed by .github/workflows/deploy.yml). The old Netlify site only
+# redirects there, so existing links and search results keep working.
 
 [build]
   command = "npm run build"
   publish = "dist"
 
-# SPA fallback. Netlify serves real static files (including /blogs/*.md and
-# /blogs/manifest.json) before applying this, so only unknown routes hit it.
+# force = true: redirect even where a built file exists at the path.
 [[redirects]]
   from = "/*"
-  to = "/index.html"
-  status = 200
-
-# The blog index changes whenever content is published — always revalidate.
-[[headers]]
-  for = "/blogs/manifest.json"
-  [headers.values]
-    Cache-Control = "public, max-age=0, must-revalidate"
+  to = "https://rohitdavas.github.io/lull/:splat"
+  status = 301
+  force = true
