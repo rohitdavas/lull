@@ -1421,7 +1421,7 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <div style={{ padding: 14, background: 'var(--bg)', border: '1px dashed var(--border)', borderRadius: 12, fontSize: 13, color: 'var(--fg-soft)', lineHeight: 1.55, margin: '4px 0' }}>No donation links are set yet. Add your Buy Me a Coffee / Ko-fi / GitHub Sponsors links in <code style={{ fontFamily: 'ui-monospace,Menlo,monospace' }}>src/support.js</code> — see <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>MONETIZATION.md</strong>.</div>
+                <div style={{ padding: 14, background: 'var(--bg)', border: '1px dashed var(--border)', borderRadius: 12, fontSize: 13, color: 'var(--fg-soft)', lineHeight: 1.55, margin: '4px 0' }}>No donation links are set yet. Add your Buy Me a Coffee / Ko-fi / GitHub Sponsors links in <code style={{ fontFamily: 'ui-monospace,Menlo,monospace' }}>src/support.js</code>.</div>
               )}
 
               <div style={{ marginTop: 20, paddingTop: 18, borderTop: '1px solid var(--border)' }}>

@@ -79,9 +79,7 @@ Put Markdown files in [`public/blogs/`](public/blogs/) and they appear in the li
 
 Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems as described in [SECURITY.md](SECURITY.md).
 
-## Support
-
-If Lull gave you a calm hour, a ⭐ helps other readers find it. You can also [buy me a coffee](https://buymeacoffee.com/rohitdavas).
+If Lull gave you a calm hour, a ⭐ helps other readers find it.
 
 ## License
 
