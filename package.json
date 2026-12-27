@@ -2,7 +2,21 @@
   "name": "lull",
   "version": "0.1.0",
   "private": true,
-  "description": "Lull — a quiet markdown reader that picks up where you left off.",
+  "description": "A quiet reader for EPUB, Markdown and text files that picks up where you left off.",
+  "keywords": [
+    "epub-reader",
+    "markdown-reader",
+    "ebook",
+    "pwa",
+    "privacy",
+    "react"
+  ],
+  "homepage": "https://rohitdavas.github.io/lull/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rohitdavas/lull.git"
+  },
+  "bugs": "https://github.com/rohitdavas/lull/issues",
   "license": "MIT",
   "type": "module",
   "scripts": {

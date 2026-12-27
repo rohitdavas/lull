@@ -1,81 +1,86 @@
+<div align="center">
+
 # Lull
 
-A quiet, distraction-free markdown reader that picks up where you left off. Sepia by default, tunable text, per-piece reading progress — all stored locally in the browser.
+**A quiet reader for EPUB, Markdown and text files that picks up where you left off.**
+No account. No backend. Your files stay in your browser.
 
-Built as a single static React app (Vite). No backend, no database, no account. **Your files are your own — nothing is uploaded, and you don't need an internet connection to read files you've added.**
+### [▶ Try it now](https://rohitdavas.github.io/lull/)
 
-## Support & monetization
+[![Deploy](https://github.com/rohitdavas/lull/actions/workflows/deploy.yml/badge.svg)](https://github.com/rohitdavas/lull/actions/workflows/deploy.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-Lull is free. There's a gentle **♥ Support** button (and a "you finished — support?" nudge) that links to whatever donation platforms you configure in [`src/support.js`](src/support.js) (Buy Me a Coffee, Ko-fi, GitHub Sponsors, Stripe). Supporters can unlock a few bonus reading themes with a code — honor-based and client-side, in keeping with "no accounts, no tracking." The full plan for reaching ~€500/mo (donations, memberships, affiliate, a future sync subscription) is in [MONETIZATION.md](MONETIZATION.md). Nothing is enabled until you add your own links.
+<img src="docs/screenshots/reader-sepia.png" alt="Lull showing an EPUB chapter in the sepia theme, with the table of contents in a sidebar" width="900">
 
-## Content
+</div>
 
-Two sources:
+## Why Lull
 
-- **Blogs** — markdown files in [`public/blogs/`](public/blogs/), served as static files at `/blogs/*`. A build step writes `public/blogs/manifest.json` (the index the library reads); each post is fetched on demand when opened and cached. Update a post's content on the server without rebuilding; adding a *new* post needs the manifest regenerated (`npm run manifest`).
-- **Your files** — Markdown/text you open, drop, paste, or upload (kept in `localStorage`), and **EPUB books** you open (the `.epub` is stored in IndexedDB; only small metadata sits in `localStorage`).
+Most ways of reading a long file in a browser are either an editor, a cloud library that wants an account, or a tab full of toolbars. Lull only does the reading part: drop in a book or a note, read it in good typography, close the tab, and come back to the same line.
 
-### EPUB
+- **Nothing is uploaded.** Files are read and stored locally. There are no analytics and no sign-up. (The page does load its serif font from Google Fonts.)
+- **Nothing to install.** Open the link. Add it to your home screen if you want it to behave like an app.
+- **Small.** A static React app with a handful of dependencies, easy to read and to self-host.
 
-Open a `.epub` like any other file and read it **a chapter at a time**. Lull reads the package (title, author, reading order) and the book's own table of contents, then renders each chapter through the same pipeline in **reader mode** — the book's CSS is dropped so it takes on Lull's typography, theme, text size and line width. The contents list is the book's chapters; **‹ ›** (and the TOC) move between them. Highlighting and read-aloud work per chapter (read-aloud rolls on to the next chapter automatically); **Save** hands back the original `.epub`. Your place — chapter and scroll position — is remembered.
+<table>
+<tr>
+<td width="68%"><img src="docs/screenshots/reader-dark.png" alt="The same chapter in the dark theme"></td>
+<td width="32%"><img src="docs/screenshots/reader-mobile.png" alt="Lull on a phone-sized screen"></td>
+</tr>
+</table>
 
-Large books stay fast because loading is **lazy**: the raw `.epub` is kept compressed in IndexedDB, opening only decompresses the tiny structure files, and reading a chapter only decompresses *that* chapter (and its images). Fonts/CSS/media are never decompressed. A 20-chapter, multi-MB book opens in tens of milliseconds and jumping to any chapter is just as quick. Whenever something does take a moment, a spinner / loading bar shows so it never looks hung.
+## Features
 
-(Highlights are stored locally per chapter and reappear on reopen; the `==…==` export applies to markdown, not EPUB.)
+### Reading
+- **Sepia, light and dark** themes, adjustable text size and line width
+- **Resume** your scroll position in every book and note, with time-left in the bottom bar
+- **Table of contents** as a sidebar on desktop, a drawer on phones
+- **Highlights** you can keep: saving a Markdown file writes them back as `==text==`
+- **Read aloud** using your browser's own speech voices
+- **Look up** a word in Merriam-Webster or Wiktionary
+- **Fullscreen**, and tap-to-hide controls on phones
 
-## Reading
+### Files
+- **EPUB** books, read a chapter at a time. Chapters are decompressed only when you open them, so large books open quickly
+- **Markdown** and plain text: open, drag and drop, or paste
+- **Collections** to group what you're reading
+- **Save** a copy back to disk
 
-- **Distraction-free.** Fullscreen toggle; on phones a tap on the text hides all chrome (tap again to restore). Installable as a PWA (`display: standalone`) so the address bar disappears.
-- **Table of contents** docked as a sidebar on desktop by default (collapsible, remembered); a drawer on phones.
-- **Progress + resume.** Your scroll position per piece is restored on reopen; the bottom bar shows the time of day next to time-left.
-- **Lazy rendering.** The document is parsed once, then its DOM nodes stream in — the first screenful appears immediately so reading starts before the whole thing is on screen.
-- **Highlighting.** Select text to get a toolbar — **Highlight** is the primary action (Apple Books / Kindle style), with **Copy** and **Look up** alongside so a plain selection isn't forced into a highlight. Tap an existing highlight for Remove / Copy / Look up. Highlights are one theme color, stored locally, and baked into the file as `==…==` when you Save — reopen the download and they're still there.
-- **Look up** offers **Merriam-Webster** and **Wiktionary**; on Safari it also offers the OS-level **Look Up** (via the `dict://` scheme → the system Dictionary).
-- **Read aloud.** A voice button reads the piece with the OS/browser Web Speech API, starting from the block on screen (so it resumes where you're reading), highlighting and scrolling to the current block. If the browser doesn't support speech, it says so.
+### Markdown
+GFM (tables, task lists, strikethrough) plus callouts, footnotes, `==highlight==` and `[[wikilinks]]`, so notes from Obsidian read well.
 
-## Working with files
+## Run it yourself
 
-- **Open** any markdown from disk (File System Access API, with a picker fallback).
-- **Drag & drop** a `.md` / `.markdown` / `.txt` anywhere onto the window to read it.
-- **Paste** text to open it; paste a file to read it directly.
-- **Save** the current piece back to disk (a real "Save As…" where supported, else a download).
-- **Collections** — Kindle-style folders. Create collections and add pieces to them (the 📁 button on any card); filter the library by collection.
-
-## Markdown support
-
-Marked + GFM (tables, task lists, strikethrough) plus common Obsidian-flavored extensions:
-
-- Callouts — `> [!note]`, `> [!warning]`, etc. (with icons)
-- Footnotes — `[^1]`
-- `==highlight==`
-- `[[wikilinks]]` / `[[target|alias]]` — clicking opens a library item with a matching title
-
-Rendered output is plain semantic HTML under `<html lang>`, so browser and third-party translators work on it directly.
-
-### Titles & frontmatter
-
-Title resolution: `title:` in optional YAML frontmatter → first `#` heading → first short line → humanized filename. Optional frontmatter keys: `title`, `excerpt`, `date`.
-
-> Blog markdown is treated as trusted, first-party content and rendered as-is (raw HTML passes through). Don't put untrusted third-party HTML into `public/blogs/`.
-
-## Privacy
-
-Everything is local. Files you add are not synced and won't follow you to another browser or device; clearing browser data erases them. Use **Save (↓)** to keep a copy on disk.
-
-## Develop / build / deploy
+You need [Node.js](https://nodejs.org) 22.
 
 ```bash
+git clone https://github.com/rohitdavas/lull.git
+cd lull
 npm install
-npm run dev      # regenerates the manifest, then starts Vite
-npm run build    # regenerates the manifest, outputs static files to dist/
-npm run preview  # serve the production build locally
+npm run dev
 ```
 
-Live at **https://rohitdavas.github.io/lull/**. Every push to `main` builds and publishes `dist/` to GitHub Pages via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). `vite.config.js` uses a relative `base`, so the bundle works under `/lull/` or on any other static host. If the address changes, update `SITE_URL` in `scripts/build-manifest.mjs`, the URLs in `index.html`, and `public/robots.txt`.
+`npm run build` writes a static site to `dist/`. It uses relative paths, so you can host it anywhere.
 
-## Design reference
+### Publish your own reading list
 
-The original design prototype lives in [`design/`](design/) (`Reader.dc.html` + `support.js`) — reference only, not part of the build.
+Put Markdown files in [`public/blogs/`](public/blogs/) and they appear in the library, so Lull also works as a calm front end for a small blog. Run `npm run manifest` after adding a file while the dev server is running. Optional frontmatter: `title`, `excerpt`, `date`.
+
+> Files in `public/blogs/` are trusted content: raw HTML in them is rendered as is. Don't put untrusted HTML there.
+
+## Good to know
+
+- Your library lives in this browser only. It does not sync, and clearing browser data erases it.
+- Lull needs a connection to load the page itself. Full offline support is on the wish list.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems as described in [SECURITY.md](SECURITY.md).
+
+## Support
+
+If Lull gave you a calm hour, a ⭐ helps other readers find it. You can also [buy me a coffee](https://buymeacoffee.com/rohitdavas).
 
 ## License
 

@@ -1,7 +1,5 @@
-# Uncomment and fill in your handles to show a "Sponsor" button on the repo.
-# Keep these in sync with src/support.js. See MONETIZATION.md.
+# Shows the "Sponsor" button on the repo. Keep in sync with src/support.js.
+buy_me_a_coffee: rohitdavas
 
 # github: [your-username]
 # ko_fi: your-handle
-# buy_me_a_coffee: your-handle
-# custom: ["https://ko-fi.com/your-handle"]
